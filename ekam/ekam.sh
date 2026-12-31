@@ -138,6 +138,23 @@ app() { # app [FOLDER]: puts the Android app on the main site, from the public c
   mv "$n/ekam.apk" sites/app/ekam.apk; mv "$n/version.json" sites/app/version.json; rm -rf "$n"
   echo "Android app $(grep -oP '"name"\s*:\s*"\K[0-9.]+' sites/app/version.json || true) is on https://$(getenv SITE)/app/"
 }
+ai_free() { # the free help assistant: downloads the open model once, checks it and starts it
+  local sum=e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889 f=ai-model/gemma-4-e2b-qat.gguf t
+  [ -z "$(getenv ANTHROPIC_API_KEY)" ] || { echo "A Claude key is set, and it is used first. To use the free model, run: ekam ai-key-remove"; exit 1; }
+  if ! echo "$sum  $f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+    [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -ge 6 ] || { echo "This needs 6 GB of free memory. Nothing changed."; exit 1; }
+    [ "$(df -Pk . | awk 'NR==2{print int($4/1048576)}')" -ge 8 ] || { echo "This needs 8 GB of free disk space. Nothing changed."; exit 1; }
+    echo "Downloading the open model (2.6 GB, a few minutes)..."; mkdir -p ai-model; chmod 755 ai-model
+    t=$(curl -fsS -m 20 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ai/gemma4:pull" | grep -oP '"token"\s*:\s*"\K[^"]+') || { echo "Could not reach the download service. Nothing changed."; exit 1; }
+    curl -fL --progress-bar --retry 3 -H "Authorization: Bearer $t" "https://registry-1.docker.io/v2/ai/gemma4/blobs/sha256:$sum" -o "$f.new" || { rm -f "$f.new"; echo "The download failed. Nothing changed. Run it again: ekam ai-free"; exit 1; }
+    echo "$sum  $f.new" | sha256sum -c --quiet - >/dev/null 2>&1 || { rm -f "$f.new"; echo "The download was not complete. Nothing changed. Run it again: ekam ai-free"; exit 1; }
+    chmod 644 "$f.new"; mv "$f.new" "$f"
+  fi
+  echo "Starting it (1 to 3 minutes the first time)..."
+  docker compose --profile ai up -d --wait ai
+  setenv AI_LOCAL_URL http://ai:8080; docker compose up -d --wait app
+  docker compose exec -T app node admin.js ai-on
+}
 undo() {
   case "${1:-}" in main|explorer) ;; *) echo "Choose main or explorer."; exit 1;; esac
   [ -d "sites/$1.old" ] || { echo "There is no previous version."; exit 1; }
@@ -160,7 +177,9 @@ case "${1:-help}" in
     read -rsp "Paste your Claude API key, then press Enter (it stays hidden): " k; echo
     [[ $k =~ ^sk-ant-[A-Za-z0-9_-]{20,300}$ ]] || { echo "That does not look like a Claude API key. Nothing changed."; exit 1; }
     setenv ANTHROPIC_API_KEY "$k"; docker compose up -d --wait app; docker compose exec -T app node admin.js ai-on; docker compose exec -T app node admin.js ai-status;;
-  ai-key-remove) setenv ANTHROPIC_API_KEY ""; docker compose up -d --wait app; echo "Key removed. All AI features are off.";;
+  ai-key-remove) setenv ANTHROPIC_API_KEY ""; docker compose up -d --wait app; docker compose exec -T app node admin.js ai-status;;
+  ai-free) ai_free;;
+  ai-free-remove) setenv AI_LOCAL_URL ""; docker compose up -d --wait app; docker compose --profile ai rm -sf ai; rm -rf ai-model; echo "The free model is removed.";;
   ai-limit) [[ ${2:-} =~ ^[1-9][0-9]{0,3}$ ]] || { echo "Usage: ekam ai-limit 10   (US dollars a month, 1 to 9999)"; exit 1; }
     setenv AI_MONTHLY_USD "$2"; docker compose up -d --wait app; docker compose exec -T app node admin.js ai-status;;
   mail-setup) mail_setup;;
@@ -173,6 +192,6 @@ case "${1:-help}" in
   backup) docker compose exec -T app node admin.js backup; docker compose exec -T app find /data -name 'backup-*' -mtime +13 -delete;;
   stats|emails|pause|resume|reset-password|owner|hide-name|ai-status|ai-on|ai-off|ai-test) docker compose exec -T app node admin.js "$@";;
   *) echo "Usage: ekam status | finish | email ADDRESS | app | undo main | logs | restart | key | backup | stats | emails | pause | resume | reset-password EMAIL | owner EMAIL | hide-name NAME"
-     echo "AI:    ekam ai-key | ai-test | ai-status | ai-limit DOLLARS | ai-off | ai-on | ai-key-remove"
+     echo "AI:    ekam ai-free | ai-free-remove | ai-key | ai-test | ai-status | ai-limit DOLLARS | ai-off | ai-on | ai-key-remove"
      echo "Email: ekam mail-setup | mail-test ADDRESS | mail-status | mail-limit NUMBER | mail-off";;
 esac

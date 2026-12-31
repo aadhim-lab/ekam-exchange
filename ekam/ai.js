@@ -1,7 +1,9 @@
 'use strict';
-// AI helpers: support chat, daily market summary and wellness ideas. Off unless ANTHROPIC_API_KEY is set.
+// AI helpers, off unless one of these is set up:
+// - ANTHROPIC_API_KEY: Claude writes the support chat, daily market summary and wellness ideas. Paid, with a monthly limit.
+// - AI_LOCAL_URL: a small open model on this server. Free. It only picks one of the checked answers in help-answers.js, so it runs the help chat alone.
 // This file never reads or writes balances, orders, fills or accounts. It only uses its own ai_* tables.
-const crypto = require('node:crypto');
+const crypto = require('node:crypto'), Help = require('./help-answers');
 
 // Nano-dollars per token (1 USD per million tokens = 1,000). A model without a price here is refused, because the limit could not be enforced.
 const PRICES = {
@@ -79,7 +81,9 @@ function create({ db, q, cfg = {}, snap, fresh, coins, activities, today, suppor
   const model = cfg.model || 'claude-haiku-5-5', price = Object.hasOwn(PRICES, model) ? PRICES[model] : null;
   const usd = Number(cfg.monthlyUsd || 10), cap = usd > 0 && usd <= 10000 ? Math.floor(usd * 1e9) : 0;
   let client = null, Sdk, held = 0, why = '';
-  if (!cfg.key) why = 'no key';
+  const local = !cfg.key && cfg.localUrl ? cfg.localUrl.replace(/\/$/, '') : '';
+  if (local) why = 'the free model is not running. Run ekam ai-free';
+  else if (!cfg.key) why = 'no key and no free model';
   else if (!price) why = `no price is known for the model ${model}`;
   else if (!cap) why = 'the monthly limit is not a number from 1 to 10000';
   else try { Sdk = require('@anthropic-ai/sdk'); client = new Sdk.default({ apiKey: cfg.key, authToken: null, maxRetries: RETRIES, timeout: TIMEOUT, logLevel: 'off', ...(cfg.baseURL ? { baseURL: cfg.baseURL } : {}) }); } catch (e) { why = 'the AI library did not load'; console.error('AI is off:', e.message); }
@@ -90,6 +94,42 @@ function create({ db, q, cfg = {}, snap, fresh, coins, activities, today, suppor
   // One busy or hostile day can use at most a fifth of the month. The daily summary only answers to the monthly limit.
   const room = (need, daily) => spent(today().slice(0, 7)) + held + need <= cap && (!daily || spent(today()) + held + need <= cap / 5);
   const ready = () => on() && room(0, true);
+
+  // The free model. One question at a time; a short queue keeps a busy moment from piling up.
+  let up = false, queue = Promise.resolve(), waiting = 0, timer2;
+  const localOn = () => !!local && get('off') !== '1', localReady = () => localOn() && up;
+  const IDS = Object.keys(Help.TOPICS);
+  async function pick(text, skip) {
+    const r = await fetch(local + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20e3),
+      body: JSON.stringify({ messages: [{ role: 'system', content: Help.system }, { role: 'user', content: 'Question: ' + text }], max_tokens: 16, temperature: 0, logprobs: true, chat_template_kwargs: { enable_thinking: false }, grammar: 'root ::= ' + IDS.filter(i => i !== skip).map(i => JSON.stringify(i)).join(' | ') }) });
+    if (!r.ok) throw new Error('model returned ' + r.status);
+    const c = (await r.json()).choices[0], id = c.message.content.trim(); if (!Object.hasOwn(Help.TOPICS, id)) throw new Error('unknown topic');
+    return { id, sure: Math.exp((c.logprobs?.content || []).reduce((s, t) => s + t.logprob, 0)) };
+  }
+  const inTurn = f => { waiting++; const p = queue.then(f); queue = p.catch(() => {}); return p.finally(() => waiting--); };
+  // Checks the model every 30 seconds. The first question after a start is slow, so ask one before visitors can.
+  async function probe() { try { const r = await fetch(local + '/health', { signal: AbortSignal.timeout(5e3) }); if (!r.ok) throw 0; if (!up) { await inTurn(() => pick('hello')); up = true; } } catch { up = false; } }
+  const answer = (id, l) => { const t = Help.TOPICS[id], v = mail && t.mail ? { ...t, ...t.mail } : t; return { reply: v[l], handoff: !!t.person, page: v.page, guide: v.guide }; };
+  async function localChat({ body, user, ip }) {
+    const down = 'The assistant is busy or resting. Please try again in a minute' + (support ? ', or email the support team.' : '.');
+    const l = ['en', 'hi', 'ta'].includes(body.lang) ? body.lang : 'en';
+    if (typeof body.topic === 'string' && Object.hasOwn(Help.TOPICS, body.topic)) return answer(body.topic, l);
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!text) throw new Fail(400, 'Type a question first.');
+    if (text.length > 500) throw new Fail(400, 'Keep your question under 500 characters.');
+    const lang = Help.lang(text);
+    if (Help.DANGER.test(text)) return answer('distress', lang);
+    user ? limit('ac' + user.id, 40, 3600e3) : limit('ai' + ip, 30, 3600e3);
+    if (!up || waiting >= 8) throw new Fail(503, down);
+    try {
+      return await inTurn(async () => {
+        const a = await pick(text); let r = answer(a.id, lang);
+        // Not sure: offer the two best matches instead of guessing. Signs of distress are always answered.
+        if (a.sure < .6 && a.id !== 'distress') { const b = await pick(text, a.id); r = b.id === 'distress' ? answer('distress', lang) : { reply: Help.UNSURE[lang], handoff: false, lang, options: [...new Set([a.id, b.id, 'person'])].filter(i => i !== 'other').map(id => ({ id, name: Help.TOPICS[id]['name_' + lang] || Help.TOPICS[id].name })) }; }
+        book('help', 0, true); return r;
+      });
+    } catch (e) { console.error('AI help:', e.message); book('help', 0, false); throw new Fail(503, down); }
+  }
   const book = (kind, nano, ok) => q('INSERT INTO ai_usage VALUES(?,?,1,?,?) ON CONFLICT(day,kind) DO UPDATE SET calls=calls+1,failed=failed+excluded.failed,nano=nano+excluded.nano').run(today(), kind, ok ? 0 : 1, nano);
 
   class Unavailable extends Error {}
@@ -121,6 +161,7 @@ function create({ db, q, cfg = {}, snap, fresh, coins, activities, today, suppor
   const schemaS = obj({ reply: { type: 'string' }, handoff: { type: 'boolean' } });
   const sweep = () => { const n = Date.now(); for (const [k, c] of chats) if (c.until < n && !c.busy) chats.delete(k); };
   async function chat({ body, user, ip }) {
+    if (localOn()) return localChat({ body, user, ip });
     const down = 'The assistant is not available right now.' + (support ? ' Please email the support team.' : ' Please try again later.');
     if (!ready()) throw new Fail(503, down);
     const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -191,11 +232,12 @@ function create({ db, q, cfg = {}, snap, fresh, coins, activities, today, suppor
 
   let timer;
   return { ask, chat, wellness, summary, fill,
-    state: () => { const live = on(); return { on: live, ready: live && ready(), summary: live ? latest() : null }; },
-    report: () => ({ on: on(), why: on() ? '' : why || 'switched off with ekam ai-off', model, limit: cap / 1e9, month: spent(today().slice(0, 7)) / 1e9, today: spent(today()) / 1e9, rows: q("SELECT kind,SUM(calls) calls,SUM(failed) failed,SUM(nano)/1e9 usd FROM ai_usage WHERE day LIKE ? GROUP BY kind").all(today().slice(0, 7) + '%') }),
+    probe,
+    state: () => { if (localOn()) return { on: true, ready: up, kind: 'local', summary: null }; const live = on(); return { on: live, ready: live && ready(), kind: live ? 'claude' : null, summary: live ? latest() : null }; },
+    report: () => ({ on: on() || localReady(), local: !!local, why: on() || localReady() ? '' : get('off') === '1' ? 'switched off with ekam ai-off' : why, model: local ? 'Gemma 4 E2B on this server, free' : model, limit: cap / 1e9, month: spent(today().slice(0, 7)) / 1e9, today: spent(today()) / 1e9, rows: q("SELECT kind,SUM(calls) calls,SUM(failed) failed,SUM(nano)/1e9 usd FROM ai_usage WHERE day LIKE ? GROUP BY kind").all(today().slice(0, 7) + '%') }),
     turn: v => set('off', v ? '0' : '1'),
-    start() { if (!client) return; const tick = () => summary().catch(e => console.error('AI summary:', e.message)); timer = setInterval(tick, 10 * 60e3); timer.unref(); setTimeout(tick, 60e3).unref(); },
-    stop() { clearInterval(timer); } };
+    start() { if (local) { probe(); timer2 = setInterval(probe, 30e3); timer2.unref(); } if (!client) return; const tick = () => summary().catch(e => console.error('AI summary:', e.message)); timer = setInterval(tick, 10 * 60e3); timer.unref(); setTimeout(tick, 60e3).unref(); },
+    stop() { clearInterval(timer); clearInterval(timer2); } };
 }
-const fromEnv = e => ({ key: (e.ANTHROPIC_API_KEY || '').trim(), model: e.AI_MODEL, monthlyUsd: e.AI_MONTHLY_USD, baseURL: e.ANTHROPIC_BASE_URL });
+const fromEnv = e => ({ key: (e.ANTHROPIC_API_KEY || '').trim(), model: e.AI_MODEL, monthlyUsd: e.AI_MONTHLY_USD, baseURL: e.ANTHROPIC_BASE_URL, localUrl: (e.AI_LOCAL_URL || '').trim() });
 module.exports = { create, fromEnv, PRICES };

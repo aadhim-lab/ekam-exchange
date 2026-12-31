@@ -18,7 +18,7 @@ const signup = c => c('/api/signup', { email: 'a@b.in', password: 'long-enough-1
 test('no key: everything stays off, no calls are made, and the exchange works', async () => {
   for (const cfg of [{ key: '' }, { model: 'some-other-model' }, { monthlyUsd: 'abc' }, { monthlyUsd: '-5' }]) {
     const m = await mk(cfg, ok()), c = m.client(); await signup(c);
-    assert.deepEqual((await c('/api/ai')).j, { on: false, ready: false, summary: null });
+    assert.deepEqual((await c('/api/ai')).j, { on: false, ready: false, kind: null, summary: null });
     assert.equal((await c('/api/ai/chat', { text: 'hi' })).s, 503); assert.equal((await c('/api/ai/wellness', { time: 'short', place: 'home', energy: 'ok' })).s, 503);
     assert.equal(await m.app.ai.summary(true), null); assert.equal((await c('/api/order', { coin: 'BTC', side: 'buy', type: 'market', qty: 1000 })).s, 200);
     assert.equal(m.seen.length, 0); m.close();

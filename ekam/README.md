@@ -35,6 +35,11 @@ All in `features.js`, with its own tables. Plans place orders only through `engi
 - Runs on one server.
 - This is not a base for holding real funds without custody, KYC, an independent security audit and registration.
 
+## Free help assistant
+`ekam ai-free` downloads Gemma 4 E2B (2.6 GB, Apache 2.0) once and runs it on this server with llama.cpp. There is no account, key or cost. It needs 6 GB of free memory, uses at most 2 processors and has no internet access. `ekam ai-free-remove` removes it, and `ekam ai-off`, `ai-on`, `ai-status` and `ai-test` work with it.
+
+The model never writes to visitors. It picks one topic, and `help-answers.js` holds the checked answer in English, Hindi and Tamil. When it is unsure, the page offers the two closest topics. **When a feature, fee or reward changes, change its answer there too.** Questions are not saved. The daily summary and wellness ideas need the paid service below.
+
 ## AI features (off until a key is added)
 Help assistant (/help), daily market summary (written after 8 am India time) and wellness ideas, all in `ai.js`. They use the Claude API through Anthropic's SDK, one of two npm dependencies (Nodemailer is the other).
 

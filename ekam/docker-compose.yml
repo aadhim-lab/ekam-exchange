@@ -14,7 +14,9 @@ services:
       MAIL_PER_DAY: ${MAIL_PER_DAY:-90}
       AI_MONTHLY_USD: ${AI_MONTHLY_USD:-10}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
+      AI_LOCAL_URL: ${AI_LOCAL_URL:-}
     volumes: [data:/data]
+    networks: [default, model]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
   caddy:
     image: caddy:2-alpine
@@ -24,4 +26,23 @@ services:
     ports: ["80:80", "443:443"]
     volumes: ["./web:/etc/caddy:ro", "./sites:/srv/sites:ro", "caddy:/data"]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+  # The free help assistant: llama.cpp from Docker's own image, with no internet access and at most half the processor.
+  ai:
+    image: docker/model-runner@sha256:6ec669437f749139f3b092c149d8d574b9076410e9a054bef7f31ad23f69a091
+    profiles: [ai]
+    restart: unless-stopped
+    entrypoint: [/app/llama-server, -m, /m/gemma-4-e2b-qat.gguf, -c, "4096", -np, "1", -t, "2", --no-webui]
+    volumes: ["./ai-model:/m:ro"]
+    networks: [model]
+    cpus: 2
+    cpu_shares: 128
+    mem_limit: 5g
+    pids_limit: 200
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck: {test: [CMD, curl, -sf, "http://127.0.0.1:8080/health"], interval: 30s, timeout: 5s, start_period: 3m, start_interval: 2s}
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "2"}}
+networks: {model: {internal: true}}
 volumes: {data: {}, caddy: {}}
