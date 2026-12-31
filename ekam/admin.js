@@ -12,7 +12,11 @@ else if (cmd === 'reset-password' && arg) {
   const p = crypto.randomBytes(12).toString('base64url'), s = crypto.randomBytes(16), u = db.prepare('SELECT id FROM users WHERE email=?').get(arg.toLowerCase());
   if (!u) { console.error('No member with that email.'); process.exit(1); }
   db.prepare('UPDATE users SET pass=? WHERE id=?').run(s.toString('hex') + ':' + crypto.scryptSync(p, s, 64).toString('hex'), u.id);
-  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); db.prepare('DELETE FROM mail_tokens WHERE user_id=?').run(u.id); console.log('Temporary password:', p);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); db.prepare('DELETE FROM mail_tokens WHERE user_id=?').run(u.id); console.log('Temporary password:', p); if (db.prepare('SELECT 1 n FROM twofa WHERE user_id=? AND on_at>0').get(u.id)) console.log('This member also needs a code from their authenticator app.');
+} else if (cmd === '2fa-off' && arg) { // the member lost both the phone and the backup codes; the password still protects the account
+  const u = db.prepare('SELECT id,email FROM users WHERE email=?').get(arg.toLowerCase()); if (!u) { console.error('No member with that email.'); process.exit(1); }
+  if (!require('./twofa').remove(db, u.id)) console.log('Two-step sign-in is not on for that member. Nothing changed.');
+  else { db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); console.log(`Two-step sign-in is off for ${u.email}. They sign in with their password and can set it up again.`); require('./mail').tell(u.email, false).then(ok => console.log(ok ? 'They were told by email.' : 'No email was sent, so please tell them yourself.')); }
 } else if (cmd === 'backup') { const f = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), `backup-${new Date().toISOString().slice(0, 10)}.db`); require('node:fs').rmSync(f, { force: true }); db.prepare('VACUUM INTO ?').run(f); console.log('Saved', f); }
 else if (cmd === 'owner' && arg) { // this member may review submitted coins on the website
   const u = db.prepare('SELECT id FROM users WHERE email=?').get(arg.toLowerCase()); if (!u) { console.error('No member with that email. Create the account on the website first.'); process.exit(1); }
@@ -20,4 +24,4 @@ else if (cmd === 'owner' && arg) { // this member may review submitted coins on 
 } else if (cmd === 'hide-name' && arg) console.log(db.prepare('UPDATE profiles SET show=0 WHERE nick=?').run(arg).changes ? 'Removed from the leaderboard.' : 'No member uses that name.');
 else if (/^mail-(status|check|test)$/.test(cmd)) require('./mail').run(db, cmd, arg);
 else if (/^ai-(status|on|off|test)$/.test(cmd)) require('./ai-admin').run(db, cmd);
-else console.log('Commands: stats, emails, pause, resume, reset-password <email>, owner <email>, hide-name <name>, backup, ai-status, ai-on, ai-off, ai-test, mail-status, mail-test <email>');
+else console.log('Commands: stats, emails, pause, resume, reset-password <email>, 2fa-off <email>, owner <email>, hide-name <name>, backup, ai-status, ai-on, ai-off, ai-test, mail-status, mail-test <email>');

@@ -1,5 +1,5 @@
 'use strict';
-// Account emails: confirm an address, reset a password, password-changed notice. Off until MAIL_USER and MAIL_PASS_B64 are set (ekam mail-setup).
+// Account emails: confirm an address, reset a password, and notices about password and two-step changes. Off until MAIL_USER and MAIL_PASS_B64 are set (ekam mail-setup).
 // They go through the domain's own mail provider, so SPF, DKIM and DMARC match. Never send from this server directly.
 const crypto = require('node:crypto'), nodemailer = require('nodemailer');
 const HOUR = 3600e3, DAY = 24 * HOUR, LIFE = { confirm: 2 * DAY, reset: HOUR };
@@ -29,13 +29,18 @@ function message(cfg, support, to, subject, lines, link) {
     html: `<!doctype html><html lang="en"><body style="margin:0;padding:24px;font:16px/1.5 Arial,sans-serif;color:#12343b;background:#fff"><div style="max-width:520px">${[`<p>${html(lines[0])}</p>`, ...(link ? [`<p><a href="${html(link[1])}" style="display:inline-block;padding:12px 20px;background:#0f4c5c;color:#fff;text-decoration:none;border-radius:8px">${html(link[0])}</a></p><p style="font-size:14px">If the button does not work, open this link:<br>${html(link[1])}</p>`] : []), ...lines.slice(1).map(l => `<p>${html(l)}</p>`)].join('')}<p style="font-size:14px;color:#4c666b">${end.map(html).join('<br>')}</p></div></body></html>` };
 }
 
+const stepMail = on => [`Two-step sign-in was turned ${on ? 'on' : 'off'}`, [`Two-step sign-in was just turned ${on ? 'on for your Ekam Exchange account. From now on, signing in needs a code from your authenticator app.' : 'off for your Ekam Exchange account. Signing in now needs only your email and password.'}`, 'If this was not you, reset your password on the sign-in page and write to us.']];
+// For `ekam 2fa-off`, which runs outside the server. Returns whether the member was told.
+async function tell(to, on) { const c = fromEnv(process.env); if (!c.user) return false; const t = transport(c); try { await t.sendMail(message(c, process.env.SUPPORT_EMAIL, to, ...stepMail(on))); return true; } catch { return false; } finally { t.close(); } }
+
 function create({ db, q, cfg = {}, origin, support, Fail, now = Date.now, retry = RETRY }) {
   const on = !!(cfg.user && cfg.pass && origin), tx = on && (cfg.transport || transport(cfg)), queue = new Set(); let stopped = false;
   const count = () => q("SELECT COUNT(*) n FROM mails WHERE at>? AND state<>'failed'").get(now() - DAY).n;
-  const recent = (who, ms) => q('SELECT COUNT(*) n FROM mails WHERE who=? AND at>?').get(who, now() - ms).n;
+  const recent = (who, ms) => q("SELECT COUNT(*) n FROM mails WHERE who=? AND at>? AND kind NOT IN('changed','twofa')").get(who, now() - ms).n;
   // One address gets at most 3 emails an hour and 6 a day, so nobody can use us to flood a mailbox. The last third of the daily allowance is kept for password emails.
   function refuse(to, kind) {
-    const who = sha(to); if (recent(who, HOUR) >= 3 || recent(who, DAY) >= 6) return 'address';
+    const who = sha(to), notice = kind === 'changed' || kind === 'twofa'; // safety notices need the password first, so strangers cannot trigger them or use up their place
+    if (!notice && (recent(who, HOUR) >= 3 || recent(who, DAY) >= 6)) return 'address';
     const cap = cfg.perDay || 90; return count() >= (kind === 'confirm' ? Math.ceil(cap * 2 / 3) : cap) ? 'day' : '';
   }
   async function attempt(job) {
@@ -64,7 +69,8 @@ function create({ db, q, cfg = {}, origin, support, Fail, now = Date.now, retry 
     clear: (id, kind) => kind ? q('DELETE FROM mail_tokens WHERE user_id=? AND kind=?').run(id, kind) : q('DELETE FROM mail_tokens WHERE user_id=?').run(id),
     confirm(u) { if (!on) return 'off'; const no = refuse(u.email, 'confirm'); return no || send(u.email, 'confirm', 'Confirm your email address', ['You created a practice account on Ekam Exchange with this address. Please confirm that it is yours.', 'The link works for two days. If you did not create this account, you can ignore this email.'], ['Confirm email', link(u.id, 'confirm')]); },
     reset(u) { if (!on) return 'off'; const no = refuse(u.email, 'reset'); return no || send(u.email, 'reset', 'Reset your Ekam password', ['We received a request to reset the password of your Ekam Exchange account.', 'The link works for one hour and only once. If you did not ask for this, ignore this email and your password stays the same.'], ['Choose a new password', link(u.id, 'reset')]); },
-    changed(u) { if (on) send(u.email, 'changed', 'Your Ekam password was changed', ['The password of your Ekam Exchange account was just changed, and all devices were signed out.', 'If this was not you, reset your password on the sign-in page and write to us.']); },
+    changed(u, here) { if (on) send(u.email, 'changed', 'Your Ekam password was changed', ['The password of your Ekam Exchange account was just changed, and all ' + (here ? 'other ' : '') + 'devices were signed out.', 'If this was not you, reset your password on the sign-in page and write to us.']); },
+    twofa(u, turnedOn) { if (on) send(u.email, 'twofa', ...stepMail(turnedOn)); },
     sweep() { q('DELETE FROM mail_tokens WHERE expires<?').run(now()); q('DELETE FROM mails WHERE at<?').run(now() - 2 * DAY); },
     stop() { stopped = true; for (const j of queue) clearTimeout(j.timer); if (tx && tx.close) tx.close(); }
   };
@@ -88,4 +94,4 @@ async function run(db, cmd, arg) {
     else { await t.sendMail(message(c, process.env.SUPPORT_EMAIL, arg, 'Test email from Ekam Exchange', ['This is a test of the emails that Ekam Exchange sends to its members.', 'If it arrived in your inbox, sending works. In Gmail, open the three dots and choose Show original: SPF, DKIM and DMARC should all say PASS.'], ['Open Ekam Exchange', 'https://' + process.env.DOMAIN + '/'])); console.log('Sent. Check the inbox, then the spam folder.'); }
   } catch (e) { console.error(e.code === 'EAUTH' ? 'The mail server refused the address or password.' : 'The mail server did not accept it: ' + clean(e)); process.exit(1); } finally { t.close(); }
 }
-module.exports = { create, schema, fromEnv, transport, run };
+module.exports = { create, schema, fromEnv, transport, run, tell };

@@ -11,9 +11,15 @@ Run `ekam-install.sh` as root on a new Ubuntu 24.04 VPS. It asks for the domain 
 CoinGecko asks for attribution, which is in the footer. Check that your CoinGecko plan allows this commercial use. If CoinGecko cannot be reached, `prices-backup.js` gets the 12 built-in coins from CoinLore, and the footer then credits CoinLore.
 
 ## Run it
-Type `ekam` on the server to see the commands: status, finish, logs, restart, key, backup, stats, emails, pause, resume, reset-password.
+Type `ekam` on the server to see the commands: status, finish, logs, restart, key, backup, stats, emails, pause, resume, reset-password, 2fa-off.
 
 A backup is saved daily inside the data volume and kept for 14 days. Copy backups off the server too.
+
+## Two-step sign-in
+Optional for members, in `twofa.js`: any authenticator app, ten backup codes, and at most ten wrong codes an hour for one account. The owner needs it to approve coins.
+
+- A member who lost both the phone and the backup codes writes to support. Check that they write from the address on the account and answer when you write back, then run `ekam 2fa-off EMAIL`. Their password still protects the account. If you are locked out yourself, run it for your own address.
+- Before real money: make it required for sign-in and withdrawals, and encrypt the stored app keys, which backups also contain.
 
 ## Rewards, plans, profit and member coins
 All in `features.js`, with its own tables. Plans place orders only through `engine.js`.
@@ -23,7 +29,7 @@ All in `features.js`, with its own tables. Plans place orders only through `engi
 - The amounts are at the top of `features.js` (`REWARDS`).
 
 ## Account emails (off until a mailbox is added)
-`mail.js` sends three emails: confirm your address, reset your password, and password changed. They go through the domain's own mailbox at Hostinger, so SPF, DKIM and DMARC match.
+`mail.js` sends four kinds of email: confirm your address, reset your password, password changed, and two-step sign-in changed. They go through the domain's own mailbox at Hostinger, so SPF, DKIM and DMARC match.
 
 - `ekam mail-setup` asks for the mailbox and its password (hidden, kept in /opt/ekam/.env) and signs in once before it saves them.
 - `ekam mail-test ADDRESS` sends a test. `ekam mail-status` checks the DNS records and shows what was sent. `ekam mail-off` turns emails off.
@@ -41,7 +47,7 @@ All in `features.js`, with its own tables. Plans place orders only through `engi
 The model never writes to visitors. It picks one topic, and `help-answers.js` holds the checked answer in English, Hindi and Tamil. When it is unsure, the page offers the two closest topics. **When a feature, fee or reward changes, change its answer there too.** Questions are not saved. The daily summary and wellness ideas need the paid service below.
 
 ## AI features (off until a key is added)
-Help assistant (/help), daily market summary (written after 8 am India time) and wellness ideas, all in `ai.js`. They use the Claude API through Anthropic's SDK, one of two npm dependencies (Nodemailer is the other).
+Help assistant (/help), daily market summary (written after 8 am India time) and wellness ideas, all in `ai.js`. They use the Claude API through Anthropic's SDK, one of three npm dependencies (Nodemailer and qrcode-generator are the others).
 
 - `ekam ai-key` adds the key (hidden while typing, kept in /opt/ekam/.env). `ekam ai-key-remove` removes it.
 - `ekam ai-test` asks ten difficult questions and writes a summary, so you can read the answers. It replaces today's summary.
