@@ -1,0 +1,11 @@
+data
+.env
+node_modules
+*.db*
+test
+.git
+sites
+web
+landing
+explorer
+ekam.sh

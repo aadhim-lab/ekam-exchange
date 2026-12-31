@@ -1,0 +1,426 @@
+{
+ "about": "Shared Ekam content for the app and website. Plain facts and general education. No advice, no price predictions.",
+ "coins": {
+  "BTC": {
+   "year": 2009,
+   "maker": "Satoshi Nakamoto, a name used by an unknown person or group",
+   "supply": "Never more than 21 million",
+   "secured": "Proof of work",
+   "use": "Bitcoin was the first cryptocurrency. People use it to send value without a bank and to hold as a scarce digital asset. New bitcoin is paid to miners, and that payment halves about every four years.",
+   "site": "https://bitcoin.org"
+  },
+  "ETH": {
+   "year": 2015,
+   "maker": "Vitalik Buterin and other co-founders",
+   "supply": "No fixed limit",
+   "secured": "Proof of stake since 2022",
+   "use": "Ethereum runs programs called smart contracts. Many tokens, lending apps and digital collectibles are built on it. Ether pays the network fee for each action, and part of every fee is destroyed.",
+   "site": "https://ethereum.org"
+  },
+  "BNB": {
+   "year": 2017,
+   "maker": "Binance",
+   "supply": "Started at 200 million and is being reduced towards 100 million",
+   "secured": "Proof of staked authority",
+   "use": "BNB pays network fees on BNB Chain and is used for discounts on the Binance exchange. Its value is closely tied to that company and network.",
+   "site": "https://www.bnbchain.org"
+  },
+  "SOL": {
+   "year": 2020,
+   "maker": "Anatoly Yakovenko and Solana Labs",
+   "supply": "No fixed limit",
+   "secured": "Proof of stake with proof of history",
+   "use": "Solana is a network built for fast, low-cost transactions. It is popular for trading apps, payments and new tokens. It has had several outages in its history.",
+   "site": "https://solana.com"
+  },
+  "XRP": {
+   "year": 2012,
+   "maker": "David Schwartz, Jed McCaleb and Arthur Britto",
+   "supply": "100 billion, all created at the start",
+   "secured": "XRP Ledger consensus, using trusted validators",
+   "use": "XRP is the coin of the XRP Ledger, made for quick payments between currencies. The company Ripple holds a large share of the supply.",
+   "site": "https://xrpl.org"
+  },
+  "ADA": {
+   "year": 2017,
+   "maker": "Charles Hoskinson and Input Output",
+   "supply": "Never more than 45 billion",
+   "secured": "Proof of stake (Ouroboros)",
+   "use": "Cardano is a smart contract network whose upgrades are based on reviewed academic research. Holders can stake ADA to help run the network and vote on changes.",
+   "site": "https://cardano.org"
+  },
+  "DOGE": {
+   "year": 2013,
+   "maker": "Billy Markus and Jackson Palmer",
+   "supply": "No limit, 5 billion new coins each year",
+   "secured": "Proof of work",
+   "use": "Dogecoin began as a joke based on an internet meme and grew a large community. It is used for tips and small payments. Its price often reacts strongly to social media.",
+   "site": "https://dogecoin.com"
+  },
+  "LINK": {
+   "year": 2017,
+   "maker": "Sergey Nazarov and Steve Ellis",
+   "supply": "1 billion",
+   "secured": "A token on Ethereum and other networks",
+   "use": "Chainlink brings outside information, such as prices, to smart contracts. LINK pays the operators who supply that information.",
+   "site": "https://chain.link"
+  },
+  "AVAX": {
+   "year": 2020,
+   "maker": "Emin Gün Sirer and Ava Labs",
+   "supply": "Never more than 720 million",
+   "secured": "Proof of stake",
+   "use": "Avalanche is a smart contract network that lets companies and projects run their own connected blockchains. Transaction fees are destroyed.",
+   "site": "https://www.avax.network"
+  },
+  "DOT": {
+   "year": 2020,
+   "maker": "Gavin Wood and the Web3 Foundation",
+   "supply": "Members voted in 2025 for a limit of 2.1 billion",
+   "secured": "Nominated proof of stake",
+   "use": "Polkadot connects many specialised blockchains so they can share security and exchange data. DOT holders vote on how the network is run.",
+   "site": "https://polkadot.com"
+  },
+  "LTC": {
+   "year": 2011,
+   "maker": "Charlie Lee",
+   "supply": "Never more than 84 million",
+   "secured": "Proof of work",
+   "use": "Litecoin is based on Bitcoin's code, with faster blocks and a larger supply. It is one of the oldest coins still in wide use for payments.",
+   "site": "https://litecoin.org"
+  },
+  "UNI": {
+   "year": 2020,
+   "maker": "Hayden Adams and Uniswap Labs",
+   "supply": "1 billion created, 100 million destroyed in 2025",
+   "secured": "A token on Ethereum",
+   "use": "Uniswap is an exchange that runs as smart contracts, with no company holding customers' coins. UNI holders vote on how it develops.",
+   "site": "https://uniswap.org"
+  }
+ },
+ "guides": [
+  {
+   "slug": "first-trade",
+   "title": "Make your first practice trade",
+   "summary": "From picking a coin to seeing your result.",
+   "minutes": 2,
+   "sections": [
+    {
+     "heading": "Pick a coin",
+     "text": [
+      "Open Markets and choose a coin you want to learn about. The page shows its live price, chart and basic facts."
+     ]
+    },
+    {
+     "heading": "Choose an amount",
+     "text": [
+      "Choose Buy and type an amount in dollars. You see how much of the coin you get. The smallest order is $1."
+     ]
+    },
+    {
+     "heading": "Review, then place",
+     "text": [
+      "The review screen shows the price, the 0.1% fee and the total. Nothing happens until you confirm."
+     ]
+    },
+    {
+     "heading": "Watch what happens",
+     "text": [
+      "Your wallet shows the coin and whether you are up or down. A small loss right after buying is normal, because of the fee and the gap between the buy and sell price."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "orders",
+   "title": "Market and limit orders",
+   "summary": "Trade now, or wait for your price.",
+   "minutes": 3,
+   "sections": [
+    {
+     "heading": "Market order",
+     "text": [
+      "Buys or sells now at the best price available. It is quick, but the exact price can move a little before the order fills."
+     ]
+    },
+    {
+     "heading": "Limit order",
+     "text": [
+      "You name the price. A buy waits until the price falls to it, and a sell waits until the price rises to it. It may never fill."
+     ]
+    },
+    {
+     "heading": "Which to use",
+     "text": [
+      "Use a market order when speed matters more than the exact price. Use a limit order when the price matters more than speed."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "charts",
+   "title": "How to read a price chart",
+   "summary": "Lines, candles and averages in plain words.",
+   "minutes": 3,
+   "sections": [
+    {
+     "heading": "Line",
+     "text": [
+      "A line joins the price at regular times. It is the easiest way to see the general direction."
+     ]
+    },
+    {
+     "heading": "Candles",
+     "text": [
+      "Each candle covers a period. The thick part runs from the opening to the closing price, and the thin lines reach the highest and lowest. Green closed higher than it opened, red closed lower."
+     ]
+    },
+    {
+     "heading": "Moving average",
+     "text": [
+      "This is the average of recent prices. It smooths out small jumps. It describes the past and does not predict the next move."
+     ]
+    },
+    {
+     "heading": "Keep it in proportion",
+     "text": [
+      "The chart zooms to fit the screen, so a 1% move can look dramatic. Check the numbers at the side."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "risk",
+   "title": "Risk, and how traders limit it",
+   "summary": "Why size and exits matter more than being right.",
+   "minutes": 3,
+   "sections": [
+    {
+     "heading": "Prices can fall fast",
+     "text": [
+      "Falls of more than half have happened many times, even in the largest coins. Smaller coins can lose nearly everything."
+     ]
+    },
+    {
+     "heading": "Decide the size first",
+     "text": [
+      "Many traders risk only a small part of their money on one idea, so one mistake does not end everything."
+     ]
+    },
+    {
+     "heading": "Know your exit",
+     "text": [
+      "Choose the price where you would accept being wrong before you buy. A stop-loss can sell for you, but in a fast fall it may sell below your price."
+     ]
+    },
+    {
+     "heading": "Never use money you need",
+     "text": [
+      "Do not trade with rent, savings for emergencies or borrowed money."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "fees",
+   "title": "What a trade really costs",
+   "summary": "The fee, the price gap and how they add up.",
+   "minutes": 2,
+   "sections": [
+    {
+     "heading": "The fee",
+     "text": [
+      "Ekam's practice fee is 0.1% of each trade. Buying and later selling costs about 0.2%."
+     ]
+    },
+    {
+     "heading": "The gap",
+     "text": [
+      "The price to buy is slightly higher than the price to sell. On Ekam's practice desk each side is 0.05% from the live price."
+     ]
+    },
+    {
+     "heading": "Why it adds up",
+     "text": [
+      "Twenty round trips can use up about 6% of your money in fees and price gaps, even if the price never moves."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "safety",
+   "title": "Stay safe from scams",
+   "summary": "The warning signs, and what Ekam will never ask.",
+   "minutes": 3,
+   "sections": [
+    {
+     "heading": "Nobody can promise a return",
+     "text": [
+      "Fixed daily profit, guaranteed gains and secret signals are signs of fraud."
+     ]
+    },
+    {
+     "heading": "Keep codes private",
+     "text": [
+      "No real support team asks for your password, one-time code or recovery phrase. Ekam never will."
+     ]
+    },
+    {
+     "heading": "Check the address",
+     "text": [
+      "Type the website address yourself. Fake sites and apps copy the look of real ones."
+     ]
+    },
+    {
+     "heading": "EKAM is not for sale",
+     "text": [
+      "There is no presale, no airdrop and no price. Anyone who offers to sell you EKAM is not from Ekam."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "auto",
+   "title": "How automatic plans work",
+   "summary": "Repeat buys, grids and stop-loss.",
+   "minutes": 3,
+   "sections": [
+    {
+     "heading": "Repeat buy",
+     "text": [
+      "Buys the same amount on a schedule. You buy more when the price is low and less when it is high, but you still lose if the price keeps falling."
+     ]
+    },
+    {
+     "heading": "Grid",
+     "text": [
+      "Places buys below and sells above the price, inside a range. It suits a price that moves sideways. If the price leaves the range, the plan stops earning."
+     ]
+    },
+    {
+     "heading": "Stop-loss and take-profit",
+     "text": [
+      "Sells coins you hold when the price reaches a level you set."
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "tax",
+   "title": "Crypto tax in India, in brief",
+   "summary": "What practice and real trades mean for tax.",
+   "minutes": 2,
+   "sections": [
+    {
+     "heading": "Practice trades",
+     "text": [
+      "Practice money has no value, so practice trades create no taxable profit."
+     ]
+    },
+    {
+     "heading": "Real trades",
+     "text": [
+      "Under current Indian rules, gains from crypto are taxed at 30%, plus surcharge and cess.",
+      "Only the purchase cost can be deducted. A loss on one coin cannot be set off against other income or gains."
+     ]
+    },
+    {
+     "heading": "Tax taken at sale",
+     "text": [
+      "A 1% tax is usually deducted at source when crypto is sold, above certain yearly limits."
+     ]
+    },
+    {
+     "heading": "Check before you act",
+     "text": [
+      "Rules change, and this is not tax advice. Read the guidance on incometaxindia.gov.in or ask a tax professional."
+     ]
+    }
+   ]
+  }
+ ],
+ "glossary": [
+  {
+   "term": "24-hour change",
+   "text": "How much the price moved compared with the same time yesterday."
+  },
+  {
+   "term": "Volume",
+   "text": "The value traded in the last 24 hours across the markets our price source follows. It is not trading on Ekam."
+  },
+  {
+   "term": "Market value",
+   "text": "The price multiplied by the coins in circulation. Also called market cap."
+  },
+  {
+   "term": "Spread",
+   "text": "The gap between the highest buy price and the lowest sell price."
+  },
+  {
+   "term": "Order book",
+   "text": "The list of buy and sell orders waiting to be filled."
+  },
+  {
+   "term": "Volatility",
+   "text": "How strongly the price moves up and down. Higher means bigger swings."
+  },
+  {
+   "term": "RSI",
+   "text": "A 0 to 100 score that compares recent rises with recent falls. It describes the past and is not a signal to trade."
+  },
+  {
+   "term": "Moving average",
+   "text": "The average price over a recent period."
+  },
+  {
+   "term": "Staking",
+   "text": "Locking coins to help run a proof-of-stake network."
+  },
+  {
+   "term": "Wallet",
+   "text": "Software or a device that keeps the keys to your coins."
+  }
+ ],
+ "fees": [
+  {
+   "item": "Practice buy or sell",
+   "cost": "0.1%",
+   "note": "Taken from the value of each trade."
+  },
+  {
+   "item": "Gap from the live price",
+   "cost": "0.05% each side",
+   "note": "The practice desk buys slightly below and sells slightly above the live price."
+  },
+  {
+   "item": "Limit orders",
+   "cost": "Free until filled",
+   "note": "Placing and cancelling cost nothing."
+  },
+  {
+   "item": "Automatic plans",
+   "cost": "Free",
+   "note": "Each trade a plan makes costs 0.1%."
+  },
+  {
+   "item": "Opening an account",
+   "cost": "Free",
+   "note": "You start with practice cash."
+  },
+  {
+   "item": "Smallest order",
+   "cost": "$1",
+   "note": ""
+  },
+  {
+   "item": "Largest order",
+   "cost": "$1,000,000",
+   "note": ""
+  },
+  {
+   "item": "Deposits and withdrawals",
+   "cost": "Not available",
+   "note": "Ekam uses practice money only."
+  }
+ ]
+}

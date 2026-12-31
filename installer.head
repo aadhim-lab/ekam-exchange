@@ -1,0 +1,65 @@
+#!/bin/bash
+# Ekam Exchange practice beta: installer for a new Ubuntu 24.04 VPS.
+# Safe to run again: it keeps members, balances and settings.
+main() {
+set -euo pipefail
+DIR=/opt/ekam
+umask 022
+stop() { echo; echo "STOPPED: $*"; exit 1; }
+trap 'echo; echo "Something failed on line $LINENO. Run this again: bash /root/ekam-install.sh"; echo "If it fails twice, copy the last 20 lines and send them to Claude."' ERR
+[ "$(id -u)" = 0 ] || stop "Please run this as root."
+. /etc/os-release; [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || stop "This needs Ubuntu 24.04. This server has $PRETTY_NAME."
+KEEP=
+if [ -f $DIR/.env ]; then
+  echo "Ekam is already on this server. I will update it and keep all members and balances."
+  echo; echo "Domain: $(sed -n 's/^SITE=//p' $DIR/.env)"; echo "Email:  $(sed -n 's/^SUPPORT_EMAIL=//p' $DIR/.env)"
+  read -rp "Keep this domain and email? Type y to keep or n to change, then press Enter: " Y
+  if [[ ! $Y =~ ^[Nn] ]] && grep -q '^SITE=.' $DIR/.env; then KEEP=1; fi
+else
+  for p in 80 443; do
+    ! ss -Hltn "sport = :$p" | grep -q . || stop "Another program is already using port $p, so this VPS is not empty. Nothing was changed."
+  done
+  [ ! -e $DIR ] || [ -f $DIR/.ekam-installer ] || stop "$DIR already exists and is not from this installer. Nothing was changed."
+fi
+if [ -z "$KEEP" ]; then
+  echo "Ekam Exchange setup"; echo
+  while :; do
+    read -rp "Main domain (press Enter for ekamcoin.io): " D; D=${D:-ekamcoin.io}; D=${D,,}; D=${D// /}; D=${D#http://}; D=${D#https://}; D=${D%%/*}; D=${D#www.}
+    [[ $D =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]] && break; echo "That does not look like a domain. Try again."
+  done
+  while :; do
+    read -rp "Support email to show on the site (or press Enter to add it later): " M; M=${M// /}; [ -n "$M" ] || break
+    [[ $M =~ ^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]] && break; echo "That does not look like an email address. Try again."
+  done
+  echo; echo "Main site: $D"; echo "Exchange:  exchange.$D"; echo "Explorer:  explorer.$D"; echo "Email:     ${M:-to be added later}"; read -rp "Is this right? Type y and press Enter: " Y; [[ $Y =~ ^[Yy] ]] || stop "Nothing was changed. Run the installer again."
+fi
+echo; echo "1 of 4: Installing Docker (1 to 5 minutes)"
+export COMPOSE_PROGRESS=quiet DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+if ! docker compose version >/dev/null 2>&1; then
+  apt-get -o DPkg::Lock::Timeout=600 update -qq
+  apt-get -o DPkg::Lock::Timeout=600 install -y -qq docker.io docker-compose-v2 docker-buildx curl iproute2 cron xz-utils >/dev/null
+fi
+docker info >/dev/null 2>&1 || systemctl enable --now docker
+if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; echo "Opened ports 80 and 443."; fi
+echo "2 of 4: Copying the Ekam files"
+if [ -f $DIR/.env ] && docker compose --project-directory $DIR ps --status running -q app 2>/dev/null | grep -q .; then
+  echo "Saving a backup of members and balances first"
+  (cd $DIR && docker compose exec -T app node admin.js backup </dev/null >/dev/null && docker compose exec -T app sh -c 'cp "$(ls -t /data/backup-*.db | head -1)" /data/backup-before-update.db' </dev/null) || stop "The backup failed, so nothing was changed. Send Claude a screenshot."
+fi
+mkdir -p $DIR; chmod 700 $DIR; touch $DIR/.ekam-installer
+T=$(mktemp); payload | base64 -d > "$T" 2>/dev/null || true
+echo "$SUM  $T" | sha256sum -c --quiet - || stop "The file was not copied completely. Please copy and paste it again."
+rm -rf $DIR/public $DIR/landing $DIR/explorer; tar -xJf "$T" -C $DIR --no-same-owner; rm -f "$T"
+if [ -z "$KEEP" ]; then
+  K=$(grep -vE '^(SITE|DOMAIN|SUPPORT_EMAIL)=' $DIR/.env 2>/dev/null || echo 'COINGECKO_API_KEY=')
+  (umask 077; printf 'SITE=%s\nDOMAIN=exchange.%s\nSUPPORT_EMAIL=%s\n%s\n' "$D" "$D" "$M" "$K" > $DIR/.env)
+fi
+install -m 755 $DIR/ekam.sh /usr/local/bin/ekam
+/usr/local/bin/ekam starter
+echo '17 21 * * * root /usr/local/bin/ekam backup >/dev/null' > /etc/cron.d/ekam-backup
+cd $DIR
+echo "3 of 4: Building Ekam (1 to 3 minutes)"
+docker compose build -q app >/dev/null; docker compose up -d --wait app
+echo "4 of 4: Addresses and HTTPS"
+/usr/local/bin/ekam finish </dev/null || exit $?
+}

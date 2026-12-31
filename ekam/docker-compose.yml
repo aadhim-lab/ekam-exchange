@@ -1,0 +1,27 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS_B64: ${MAIL_PASS_B64:-}
+      MAIL_HOST: ${MAIL_HOST:-smtp.hostinger.com}
+      MAIL_PORT: ${MAIL_PORT:-465}
+      MAIL_PER_DAY: ${MAIL_PER_DAY:-90}
+      AI_MONTHLY_USD: ${AI_MONTHLY_USD:-10}
+      AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
+    volumes: [data:/data]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+  caddy:
+    image: caddy:2-alpine
+    profiles: [web]
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    volumes: ["./web:/etc/caddy:ro", "./sites:/srv/sites:ro", "caddy:/data"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+volumes: {data: {}, caddy: {}}

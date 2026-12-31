@@ -1,0 +1,11 @@
+node_modules
+.env
+*.pem
+*.key
+*.jks
+*.keystore
+*.db*
+data/
+p.txz
+ekam-install.sh
+ekam-paste.txt
