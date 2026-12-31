@@ -66,8 +66,8 @@ function build(cfg) {
 
   const routes = {
     'GET /api/health': () => ({ ok: true, prices: feed.fresh() }),
-    'GET /api/markets': () => ({ ...feed.snap, fresh: feed.fresh(), paused: paused() }),
-    'GET /api/board': ({ res }) => { res.setHeader('Access-Control-Allow-Origin', '*'); return { at: feed.board.at, inr: feed.snap.inr, source: 'CoinGecko', sample: !!cfg.sample, coins: feed.board.coins }; }, // public prices only, also read by the main site
+    'GET /api/markets': () => { const f = feed.fresh(), p = paused(); return share('markets', [feed.snap, f, p], () => ({ ...feed.snap, fresh: f, paused: p })); },
+    'GET /api/board': ({ res }) => { res.setHeader('Access-Control-Allow-Origin', '*'); return share('board', [feed.board, feed.snap], () => ({ at: feed.board.at, inr: feed.snap.inr, source: 'CoinGecko', sample: !!cfg.sample, coins: feed.board.coins })); }, // public prices only, also read by the main site
     'GET /api/chart': async ({ url, ip }) => { limit('h' + ip, 60, 60e3); const days = Number(url.searchParams.get('days')); if (![30, 90, 365].includes(days)) throw new Fail(400, 'Choose 30, 90 or 365 days.'); let points; try { points = await feed.chart(url.searchParams.get('coin'), days); } catch (e) { console.error('Chart:', e.message); throw new Fail(503, 'Longer charts are not available right now. Try again later.'); } if (!points) throw new Fail(404, 'That chart is not available.'); return { points }; },
     'GET /api/ai': () => ai.state(),
     'POST /api/ai/chat': ai.chat,
@@ -75,9 +75,9 @@ function build(cfg) {
     'GET /api/activities': () => Object.entries(ACTIVITIES).map(([id, [name, points]]) => ({ id, name, points })),
     'GET /api/book': ({ url }) => { const c = url.searchParams.get('coin'); if (!engine.coins.includes(c)) throw new Fail(404, 'That market is not available.'); return engine.book(c); },
     'GET /api/me': ({ user }) => user ? me(user) : null,
-    'POST /api/waitlist': ({ body, ip }) => { limit('w' + ip, 10, 3600e3); q('INSERT INTO waitlist VALUES(?,?) ON CONFLICT DO NOTHING').run(email(body.email), Date.now()); return { ok: true }; },
+    'POST /api/waitlist': ({ body, ip }) => { limit('w' + ip, 60, 3600e3); q('INSERT INTO waitlist VALUES(?,?) ON CONFLICT DO NOTHING').run(email(body.email), Date.now()); return { ok: true }; },
     'POST /api/signup': async ({ body, ip, res }) => {
-      limit('s' + ip, 40, 3600e3);
+      limit('s' + ip, 300, 3600e3);
       const e = email(body.email), p = String(body.password || '');
       if (p.length < 10 || p.length > 200) throw new Fail(400, 'Use a password of at least 10 characters.');
       if (body.adult !== true || body.terms !== true) throw new Fail(400, 'Confirm that you are 18 or older and accept the beta terms.');
@@ -92,13 +92,13 @@ function build(cfg) {
       login(res, id); return { ok: true, start: features.startOf(id), bonus };
     },
     'POST /api/signin': async ({ body, ip, res }) => {
-      const e = email(body.email); limit('i' + ip, 30, 900e3); limit('e' + ip + e, 8, 900e3);
+      const e = email(body.email); limit('i' + ip, 150, 900e3); limit('e' + ip + e, 8, 900e3);
       const u = q('SELECT * FROM users WHERE email=?').get(e), ok = await check(String(body.password || '').slice(0, 200), u ? u.pass : DUMMY);
       if (!u || !ok) throw new Fail(401, 'Email or password is wrong.');
       login(res, u.id); return { ok: true };
     },
     'POST /api/forgot': ({ body, ip }) => { // the answer is the same for every address, so it does not show who has an account
-      const e = email(body.email); limit('f' + ip, 10, 900e3);
+      const e = email(body.email); limit('f' + ip, 40, 900e3);
       if (!mail.on) throw new Fail(503, 'Password emails are not available yet. Write to the support team instead.');
       const u = q('SELECT id,email FROM users WHERE email=?').get(e); if (u) mail.reset(u); return { ok: true };
     },
@@ -110,7 +110,7 @@ function build(cfg) {
         q('UPDATE users SET pass=? WHERE id=?').run(h, id); q('DELETE FROM sessions WHERE user_id=?').run(id); mail.clear(id); mail.mark(id); return q('SELECT id,email FROM users WHERE id=?').get(id); });
       mail.changed(u); return { ok: true };
     },
-    'POST /api/confirm': ({ body, ip }) => { limit('c' + ip, 30, 900e3); tx(() => { const id = mail.use(body.token, 'confirm'); mail.mark(id); mail.clear(id, 'confirm'); }); return { ok: true }; },
+    'POST /api/confirm': ({ body, ip }) => { limit('c' + ip, 200, 900e3); tx(() => { const id = mail.use(body.token, 'confirm'); mail.mark(id); mail.clear(id, 'confirm'); }); return { ok: true }; },
     'POST /api/confirm-again': ({ user }) => {
       if (mail.isConfirmed(user.id)) return { ok: true };
       const no = mail.confirm(user); if (no) throw new Fail(no === 'address' ? 429 : 503, no === 'address' ? 'We already sent this a few times. Check your spam folder, or try again tomorrow.' : 'We cannot send this right now. Please try again tomorrow.'); return { ok: true };
@@ -149,9 +149,11 @@ function build(cfg) {
   const ver = sha(Buffer.concat(['/app.js', '/style.css', '/theme.js', '/coins.svg', '/market.js', '/content.json', '/features.js'].map(f => files.get(f)))).slice(0, 10);
   const shell = files.get('/index.html').toString().replaceAll('{{v}}', ver).replace('{{support}}', () => esc(cfg.support || '')).replace('{{mail}}', mail.on ? '1' : ''); files.delete('/index.html');
 
+  const packed = new WeakMap(), pack = b => { let z = packed.get(b); if (!z) packed.set(b, z = zlib.gzipSync(b)); return z; }; // files and shared prices are compressed once, not for every visitor
+  const shared = new Map(), share = (k, tag, make) => { const o = shared.get(k); if (o && o.tag.every((t, i) => t === tag[i])) return o.buf; const buf = Buffer.from(JSON.stringify(make())); shared.set(k, { tag, buf }); return buf; };
   const send = (req, res, code, type, data, cache) => {
-    data = Buffer.from(data); res.statusCode = code; res.setHeader('Content-Type', type + (/font|image/.test(type) ? '' : '; charset=utf-8')); res.setHeader('Cache-Control', cache);
-    if (data.length > 1000 && !type.startsWith('font') && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { data = zlib.gzipSync(data); res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); }
+    const once = Buffer.isBuffer(data); data = once ? data : Buffer.from(data); res.statusCode = code; res.setHeader('Content-Type', type + (/font|image/.test(type) ? '' : '; charset=utf-8')); res.setHeader('Cache-Control', cache);
+    if (data.length > 1000 && !type.startsWith('font') && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { data = once ? pack(data) : zlib.gzipSync(data); res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); }
     res.setHeader('Content-Length', data.length); res.end(req.method === 'HEAD' ? undefined : data);
   };
   const server = http.createServer(async (req, res) => {
@@ -172,7 +174,7 @@ function build(cfg) {
         const user = userOf(req); if (NEEDS_USER.has(name) && !user) throw new Fail(401, 'Sign in first.');
         const ip = (cfg.proxy && req.headers['x-forwarded-for']?.split(',').pop().trim()) || req.socket.remoteAddress;
         const out = await h({ req, res, url, body, user, ip });
-        return send(req, res, 200, 'application/json', JSON.stringify(out), 'no-store');
+        return send(req, res, 200, 'application/json', Buffer.isBuffer(out) ? out : JSON.stringify(out), 'no-store');
       }
       if (method !== 'GET') throw new Fail(405, 'Not allowed.');
       if (files.has(p)) return send(req, res, 200, TYPES[path.extname(p)] || 'application/octet-stream', files.get(p), url.search || p.startsWith('/fonts/') ? 'public, max-age=31536000, immutable' : 'public, max-age=300');

@@ -64,7 +64,7 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
     engine.credit(user.id, cash * USD);
     return { cash: cash * USD, points };
   }
-  const welcomeLimit = ip => limit('bonus' + ip, 20, DAY); // phones often share one network address, so allow twenty joining bonuses a day from each
+  const welcomeLimit = ip => limit('bonus' + ip, 200, DAY); // Indian mobile networks put many phones behind one address, so allow 200 joining bonuses a day from each
   function welcome(user, ip) { // the account must never fail because of its bonus; a refused one can be claimed later
     try { welcomeLimit(ip); return tx(() => grant(user, 'welcome')); } catch (e) { if (e instanceof Fail) return null; throw e; }
   }
