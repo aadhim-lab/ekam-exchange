@@ -7,5 +7,5 @@ node_modules
 *.db*
 data/
 p.txz
-ekam-install.sh
+/ekam-install.sh
 ekam-paste.txt
