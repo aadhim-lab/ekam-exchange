@@ -25,7 +25,7 @@ const securityPages = {
       const text = `Ekam Exchange backup codes\nEach code works once. Keep them private.\n\n${list.join('\n')}\n`;
       $('#cc').onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Copied. Paste them somewhere safe.'); } catch { toast('Could not copy. Write them down or use Download.'); } };
       $('#cd').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'ekam-backup-codes.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
-      submit('#cs', async () => { await loadMe(); route(); }); box.scrollIntoView({ block: 'nearest' });
+      submit('#cs', async () => { await loadMe(); route(); }); box.scrollIntoView({ block: 'start' });
     };
     if (on) {
       box.innerHTML = `<h2>Two-step sign-in <span class="tag good">On</span></h2><p>Signing in needs your password and a code from your authenticator app. ${left(me.twofa.left)}</p><details ${me.twofa.left < 3 ? 'open' : ''}><summary>Get new backup codes</summary><p>Your old codes stop working.</p><form id="nf" class="form">${both('n')}<button style="margin-top:14px">Get new codes</button><p class="err" role="alert"></p></form></details><details><summary>Move to a new phone</summary><p>Turn two-step sign-in off below, then set it up again with the new phone.</p></details><details><summary>Turn off</summary><p>${me.owner ? 'You will not be able to approve coins until you turn it on again.' : 'Your account will be protected by your password alone.'}</p><form id="of" class="form">${both('o')}<button style="margin-top:14px;background:#C0293F;color:#fff">Turn off two-step sign-in</button><p class="err" role="alert"></p></form></details>`;
