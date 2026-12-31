@@ -145,12 +145,13 @@ ai_free() { # the free help assistant: downloads the open model once, checks it 
     [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -ge 6 ] || { echo "This needs 6 GB of free memory. Nothing changed."; exit 1; }
     [ "$(df -Pk . | awk 'NR==2{print int($4/1048576)}')" -ge 8 ] || { echo "This needs 8 GB of free disk space. Nothing changed."; exit 1; }
     echo "Downloading the open model (2.6 GB, a few minutes)..."; mkdir -p ai-model; chmod 755 ai-model
-    t=$(curl -fsS -m 20 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ai/gemma4:pull" | grep -oP '"token"\s*:\s*"\K[^"]+') || { echo "Could not reach the download service. Nothing changed."; exit 1; }
-    curl -fL --progress-bar --retry 3 -H "Authorization: Bearer $t" "https://registry-1.docker.io/v2/ai/gemma4/blobs/sha256:$sum" -o "$f.new" || { rm -f "$f.new"; echo "The download failed. Nothing changed. Run it again: ekam ai-free"; exit 1; }
+    t=$(curl -4 -fsS -m 20 "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ai/gemma4:pull" | grep -oP '"token"\s*:\s*"\K[^"]+') || { echo "Could not reach the download service. Nothing changed."; exit 1; }
+    curl -4 -fL --progress-bar --retry 5 --retry-all-errors --speed-limit 50000 --speed-time 30 -C - -H "Authorization: Bearer $t" "https://registry-1.docker.io/v2/ai/gemma4/blobs/sha256:$sum" -o "$f.new" || { echo "The download stopped. Run it again and it goes on from there: ekam ai-free"; exit 1; }
     echo "$sum  $f.new" | sha256sum -c --quiet - >/dev/null 2>&1 || { rm -f "$f.new"; echo "The download was not complete. Nothing changed. Run it again: ekam ai-free"; exit 1; }
     chmod 644 "$f.new"; mv "$f.new" "$f"
   fi
   echo "Starting it (1 to 3 minutes the first time)..."
+  local i; for i in 1 2 3; do timeout 900 docker compose --profile ai pull -q ai && break; [ "$i" -lt 3 ] || { echo "Could not download the program that runs the model. Run it again: ekam ai-free"; exit 1; }; done
   docker compose --profile ai up -d --wait ai
   setenv AI_LOCAL_URL http://ai:8080; docker compose up -d --wait app
   docker compose exec -T app node admin.js ai-on
