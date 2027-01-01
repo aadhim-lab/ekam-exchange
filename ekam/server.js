@@ -2,7 +2,7 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const scrypt = promisify(crypto.scrypt);
-const Engine = require('./engine'), Feed = require('./feed'), Ai = require('./ai'), Features = require('./features'), Mail = require('./mail'), { open } = require('./db');
+const Engine = require('./engine'), Feed = require('./feed'), Ai = require('./ai'), Features = require('./features'), Mail = require('./mail'), Twofa = require('./twofa'), { open } = require('./db');
 
 const ACTIVITIES = { yoga: ['Yoga or stretching', 20], walk: ['Walk of 30 minutes', 15], breath: ['Breathing or meditation', 15], sleep: ['Seven hours of sleep', 10], water: ['Eight glasses of water', 5] };
 const DAY = 864e5, SESSION = 14 * DAY;
@@ -17,10 +17,11 @@ const PAGES = {
   '/coin': ['What is EKAM? | Ekam Exchange', 'EKAM is earned through daily wellness activities. It is not trading and has no price.'],
   '/account': ['Your account | Ekam Exchange', 'Sign in or create a practice account.'],
   '/forgot': ['Reset your password | Ekam Exchange', 'Get a link to choose a new password.'], '/reset': ['Choose a new password | Ekam Exchange', 'Choose a new password for your practice account.'], '/confirm': ['Confirm your email | Ekam Exchange', 'Confirm the email address of your practice account.'],
+  '/security': ['Password and two-step sign-in | Ekam Exchange', 'Change your password and set up an authenticator app.'],
   '/tour': ['Take the tour | Ekam Exchange', 'A two-minute tour of your practice account on Ekam.'],
   '/help': ['Help | Ekam Exchange', 'Ask how Ekam works, or contact the support team.'],
   '/terms': ['Beta terms | Ekam Exchange', 'Terms for the Ekam practice beta.'], '/privacy': ['Privacy | Ekam Exchange', 'What Ekam stores and how to delete it.'], ...Features.PAGES };
-class Fail extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+class Fail extends Error { constructor(code, msg, need) { super(msg); this.code = code; this.need = need; } }
 
 function build(cfg) {
   const db = open(cfg.dbPath);
@@ -36,16 +37,21 @@ function build(cfg) {
     if (!h || h.until < now) { hits.set(key, { n: 1, until: now + ms }); return; }
     if (++h.n > max) throw new Fail(429, 'Too many attempts. Wait a few minutes and try again.');
   };
-  features = Features.create({ db, q, engine, feed, base: Feed.COINS, paused, limit, today, Fail, now: cfg.now });
+  const twofa = Twofa.create({ db, q, tx, Fail, now: cfg.now });
+  features = Features.create({ db, q, engine, feed, base: Feed.COINS, paused, limit, today, Fail, now: cfg.now, twoStep: twofa.isOn });
   const ai = Ai.create({ db, q, cfg: cfg.ai, snap: () => feed.snap, fresh: feed.fresh, coins: Feed.SYMS, activities: ACTIVITIES, today, support: cfg.support, mail: !!cfg.mail?.user, limit, Fail });
   const origin = cfg.domain ? 'https://' + cfg.domain : '';
   const mail = Mail.create({ db, q, cfg: cfg.mail, origin, support: cfg.support, Fail, now: cfg.now, retry: cfg.mail?.retry });
-  const sweep = setInterval(() => { const n = Date.now(); for (const [k, h] of hits) if (h.until < n) hits.delete(k); q('DELETE FROM sessions WHERE expires<?').run(n); mail.sweep(); }, 60e3); sweep.unref();
+  const sweep = setInterval(() => { const n = Date.now(); for (const [k, h] of hits) if (h.until < n) hits.delete(k); q('DELETE FROM sessions WHERE expires<?').run(n); mail.sweep(); twofa.sweep(); }, 60e3); sweep.unref();
 
   const hash = async p => { const salt = crypto.randomBytes(16); return salt.toString('hex') + ':' + (await scrypt(p, salt, 64)).toString('hex'); };
   const check = async (p, h) => { const [s, k] = h.split(':'); return crypto.timingSafeEqual(await scrypt(p, Buffer.from(s, 'hex'), 64), Buffer.from(k, 'hex')); };
   const DUMMY = '00'.repeat(16) + ':' + '00'.repeat(64);
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const goodPass = v => { const p = String(v || ''); if (p.length < 10 || p.length > 200) throw new Fail(400, 'Use a password of at least 10 characters.'); return p; };
+  // Security changes ask for the password again, and for a code when two-step sign-in is on. An open session alone is not enough.
+  const again = async (user, body) => { limit('d' + user.id, 8, 900e3); if (!await check(String(body.password || '').slice(0, 200), user.pass)) throw new Fail(403, 'Password is wrong.'); await twofa.prove(user.id, body.code); hits.delete('d' + user.id); };
+  const othersOut = (user, req) => q('DELETE FROM sessions WHERE user_id=? AND token<>?').run(user.id, sha(tokenOf(req)));
   const cookieName = cfg.secure ? '__Host-ekam' : 'ekam';
   const cookie = (v, age) => `${cookieName}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${cfg.secure ? '; Secure' : ''}`;
   const tokenOf = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
@@ -61,7 +67,7 @@ function build(cfg) {
     const done = q('SELECT kind FROM activities WHERE user_id=? AND day=?').all(u.id, today()).map(r => r.kind);
     const days = new Set(q('SELECT DISTINCT day FROM activities WHERE user_id=? ORDER BY day DESC LIMIT 400').all(u.id).map(r => r.day));
     let streak = 0, t = Date.now(); if (!days.has(today(t))) t -= DAY; while (days.has(today(t))) { streak++; t -= DAY; }
-    return { email: u.email, confirmed: mail.isConfirmed(u.id), start: features.startOf(u.id), pekam: features.pekamFlow(u.id), owner: features.isOwner(u), balances: bals, orders, fills, ekam: { points, done, streak } };
+    return { email: u.email, confirmed: mail.isConfirmed(u.id), twofa: twofa.state(u.id), start: features.startOf(u.id), pekam: features.pekamFlow(u.id), owner: features.isOwner(u), balances: bals, orders, fills, ekam: { points, done, streak } };
   }
 
   const routes = {
@@ -78,8 +84,7 @@ function build(cfg) {
     'POST /api/waitlist': ({ body, ip }) => { limit('w' + ip, 60, 3600e3); q('INSERT INTO waitlist VALUES(?,?) ON CONFLICT DO NOTHING').run(email(body.email), Date.now()); return { ok: true }; },
     'POST /api/signup': async ({ body, ip, res }) => {
       limit('s' + ip, 300, 3600e3);
-      const e = email(body.email), p = String(body.password || '');
-      if (p.length < 10 || p.length > 200) throw new Fail(400, 'Use a password of at least 10 characters.');
+      const e = email(body.email), p = goodPass(body.password);
       if (body.adult !== true || body.terms !== true) throw new Fail(400, 'Confirm that you are 18 or older and accept the beta terms.');
       const h = await hash(p);
       const id = tx(() => {
@@ -95,6 +100,8 @@ function build(cfg) {
       const e = email(body.email); limit('i' + ip, 150, 900e3); limit('e' + ip + e, 8, 900e3);
       const u = q('SELECT * FROM users WHERE email=?').get(e), ok = await check(String(body.password || '').slice(0, 200), u ? u.pass : DUMMY);
       if (!u || !ok) throw new Fail(401, 'Email or password is wrong.');
+      hits.delete('e' + ip + e); await twofa.prove(u.id, body.code); // the password was right, so only wrong codes count from here, for the account and not the address
+      if (q('SELECT pass FROM users WHERE id=?').get(u.id)?.pass !== u.pass) throw new Fail(401, 'Email or password is wrong.'); // changed while we were checking
       login(res, u.id); return { ok: true };
     },
     'POST /api/forgot': ({ body, ip }) => { // the answer is the same for every address, so it does not show who has an account
@@ -103,8 +110,7 @@ function build(cfg) {
       const u = q('SELECT id,email FROM users WHERE email=?').get(e); if (u) mail.reset(u); return { ok: true };
     },
     'POST /api/reset': async ({ body, ip }) => {
-      limit('r' + ip, 20, 900e3); const p = String(body.password || '');
-      if (p.length < 10 || p.length > 200) throw new Fail(400, 'Use a password of at least 10 characters.');
+      limit('r' + ip, 20, 900e3); const p = goodPass(body.password);
       mail.use(body.token, 'reset'); const h = await hash(p);
       const u = tx(() => { const id = mail.use(body.token, 'reset'); // checked again, because hashing takes a moment and a link works once
         q('UPDATE users SET pass=? WHERE id=?').run(h, id); q('DELETE FROM sessions WHERE user_id=?').run(id); mail.clear(id); mail.mark(id); return q('SELECT id,email FROM users WHERE id=?').get(id); });
@@ -115,6 +121,15 @@ function build(cfg) {
       if (mail.isConfirmed(user.id)) return { ok: true };
       const no = mail.confirm(user); if (no) throw new Fail(no === 'address' ? 429 : 503, no === 'address' ? 'We already sent this a few times. Check your spam folder, or try again tomorrow.' : 'We cannot send this right now. Please try again tomorrow.'); return { ok: true };
     },
+    'POST /api/password': async ({ body, user, req }) => {
+      const p = goodPass(body.next); await again(user, body); const h = await hash(p);
+      tx(() => { q('UPDATE users SET pass=? WHERE id=?').run(h, user.id); othersOut(user, req); mail.clear(user.id, 'reset'); });
+      mail.changed(user, true); return { ok: true };
+    },
+    'POST /api/2fa/start': async ({ body, user }) => { await again(user, body); return twofa.start(user); },
+    'POST /api/2fa/on': async ({ body, user, req }) => { const codes = await twofa.confirm(user.id, body.code); othersOut(user, req); mail.twofa(user, true); return { codes }; },
+    'POST /api/2fa/codes': async ({ body, user }) => { await again(user, body); return { codes: await twofa.renew(user.id) }; },
+    'POST /api/2fa/off': async ({ body, user }) => { await again(user, body); if (twofa.off(user.id)) mail.twofa(user, false); return { ok: true }; },
     'POST /api/signout': ({ req, res }) => { const t = tokenOf(req); if (t) q('DELETE FROM sessions WHERE token=?').run(sha(t)); res.setHeader('Set-Cookie', cookie('', 0)); return { ok: true }; },
     'POST /api/order': ({ body, user }) => {
       limit('o' + user.id, 60, 60e3);
@@ -130,10 +145,11 @@ function build(cfg) {
     'POST /api/delete-account': async ({ body, user, res }) => {
       limit('d' + user.id, 8, 900e3);
       if (!await check(String(body.password || '').slice(0, 200), user.pass)) throw new Fail(401, 'Password is wrong.');
+      await twofa.prove(user.id, body.code);
       tx(() => { features.leave(user); q('DELETE FROM waitlist WHERE email=?').run(user.email); q('DELETE FROM users WHERE id=?').run(user.id); });
       res.setHeader('Set-Cookie', cookie('', 0)); return { ok: true };
     }, ...features.routes };
-  const NEEDS_USER = new Set(['POST /api/order', 'POST /api/cancel', 'POST /api/activity', 'POST /api/ai/wellness', 'POST /api/confirm-again', 'POST /api/delete-account', ...features.needsUser]);
+  const NEEDS_USER = new Set(['POST /api/order', 'POST /api/cancel', 'POST /api/activity', 'POST /api/ai/wellness', 'POST /api/confirm-again', 'POST /api/delete-account', 'POST /api/password', 'POST /api/2fa/start', 'POST /api/2fa/on', 'POST /api/2fa/codes', 'POST /api/2fa/off', ...features.needsUser]);
 
   const readBody = req => new Promise((ok, no) => {
     let n = 0; const parts = [];
@@ -146,7 +162,7 @@ function build(cfg) {
   const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
   const pub = path.join(__dirname, 'public'), files = new Map();
   (function walk(d) { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else files.set('/' + path.relative(pub, p).split(path.sep).join('/'), fs.readFileSync(p)); } })(pub);
-  const ver = sha(Buffer.concat(['/app.js', '/style.css', '/theme.js', '/coins.svg', '/market.js', '/content.json', '/features.js'].map(f => files.get(f)))).slice(0, 10);
+  const ver = sha(Buffer.concat(['/app.js', '/style.css', '/theme.js', '/coins.svg', '/market.js', '/content.json', '/features.js', '/security.js'].map(f => files.get(f)))).slice(0, 10);
   const shell = files.get('/index.html').toString().replaceAll('{{v}}', ver).replace('{{support}}', () => esc(cfg.support || '')).replace('{{mail}}', mail.on ? '1' : ''); files.delete('/index.html');
 
   const packed = new WeakMap(), pack = b => { let z = packed.get(b); if (!z) packed.set(b, z = zlib.gzipSync(b)); return z; }; // files and shared prices are compressed once, not for every visitor
@@ -192,11 +208,11 @@ function build(cfg) {
     } catch (e) {
       const code = e instanceof Fail ? e.code : e instanceof Engine.OrderError ? 400 : 500;
       if (code === 500) console.error(e);
-      if (!res.headersSent) send(req, res, code, 'application/json', JSON.stringify({ error: code === 500 ? 'Something failed on our side. Try again.' : e.message }), 'no-store');
+      if (!res.headersSent) send(req, res, code, 'application/json', JSON.stringify({ error: code === 500 ? 'Something failed on our side. Try again.' : e.message, ...(e.need ? { need: e.need } : {}) }), 'no-store');
     }
   });
   server.requestTimeout = 20e3;
-  return { server, db, feed, engine, ai, features, mail, close() { mail.stop(); feed.stop(); features.stop(); ai.stop(); clearInterval(sweep); server.close(); server.closeAllConnections(); db.close(); } };
+  return { server, db, feed, engine, ai, features, mail, twofa, close() { mail.stop(); feed.stop(); features.stop(); ai.stop(); clearInterval(sweep); server.close(); server.closeAllConnections(); db.close(); } };
 }
 
 if (require.main === module) {

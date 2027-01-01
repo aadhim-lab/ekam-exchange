@@ -38,6 +38,7 @@ Facts about Ekam
 ${mail ? `- A forgotten password: open the sign-in page, choose "Forgot your password?" and enter the account's email address. A link arrives by email. It works for one hour and once. If it does not arrive, look in the spam folder, then contact the support team.
 - New members get an email with a link to confirm their address. It works for two days. The Account page can send another one. The account works before it is confirmed.
 - Ekam's emails never ask for a password, a code or money.` : '- A forgotten password can only be reset by the support team. The user should write from the email address on their account.'}
+- Two-step sign-in with an authenticator app is optional: Account, then "Password and two-step sign-in". The password can be changed there too. Someone who lost both the phone and the backup codes must write to the support team from the email address on their account.
 - Deleting an account is on the Account page, needs the password, and is permanent.
 
 Limits

@@ -40,7 +40,7 @@ function schema(db) {
   CREATE TABLE IF NOT EXISTS coin_votes(coin_id INTEGER NOT NULL REFERENCES coins(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY(coin_id,user_id));`);
 }
 
-function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = Date.now }) {
+function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = Date.now, twoStep = () => true }) {
   const { tx } = engine, get = (s, ...a) => q(s).get(...a), all = (s, ...a) => q(s).all(...a), run = (s, ...a) => q(s).run(...a);
   const oops = m => { throw new Fail(400, m); };
   const whole = (v, lo, hi, m) => Number.isSafeInteger(v) && v >= lo && v <= hi ? v : oops(m);
@@ -258,10 +258,10 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
     }
     return tx(() => { if (taken(sym)) throw new Fail(409, `${sym} is already listed or waiting for review.`); run('INSERT INTO coins(user_id,sym,name,cg,about,website,chain,contract,checks,created) VALUES(?,?,?,?,?,?,?,?,?,?)', user.id, sym, name, cg, about, website, chain, contract, JSON.stringify(checks), now()); return { sym, name, checks }; });
   }
-  const mustOwn = user => { if (!isOwner(user)) throw new Fail(403, 'Only the Ekam owner can review coins.'); };
+  const mustOwn = user => { if (!isOwner(user)) throw new Fail(403, 'Only the Ekam owner can review coins.'); }, mustProve = user => { mustOwn(user); if (!twoStep(user.id)) throw new Fail(403, 'Turn on two-step sign-in first. Open Account, then Password and two-step sign-in.'); };
   const review = user => { mustOwn(user); return all(`SELECT ${FIELDS},c.checks,u.email FROM coins c LEFT JOIN users u ON u.id=c.user_id WHERE c.status IN('pending','approved','hidden') ORDER BY c.status='pending' DESC,c.id DESC LIMIT 200`).map(r => ({ ...view(r), checks: JSON.parse(r.checks) })); };
   function decide(user, b) {
-    mustOwn(user);
+    mustProve(user);
     const r = tx(() => {
       const c = get('SELECT * FROM coins WHERE id=?', Number(b.id) || 0), to = { approve: ['pending', 'approved'], reject: ['pending', 'rejected'], hide: ['approved', 'hidden'], restore: ['hidden', 'approved'] }[String(b.action)]; if (!c || !to || c.status !== to[0]) oops('That coin was already reviewed. Reload the page.');
       if (b.action === 'approve' && c.cg && listed().length >= MAX_EXTRA) oops(`Ekam can trade ${MAX_EXTRA} added coins for now.`);

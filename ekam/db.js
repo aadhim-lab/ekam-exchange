@@ -20,6 +20,7 @@ function open(path) {
   CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
   require('./features').schema(db);
   require('./mail').schema(db);
+  require('./twofa').schema(db);
   return db;
 }
 module.exports = { open };

@@ -112,3 +112,7 @@ nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px s
 @media(min-width:821px){[data-tour=trade] #tour,[data-tour=orders] #tour{right:auto;left:24px}}
 
 .msg .pick{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+
+/* Two-step sign-in */
+.safe{margin-top:32px}.safe section{scroll-margin-top:90px}.code{letter-spacing:.12em;font-size:1.25rem!important}.safe details{border-top:1px solid var(--line);padding:4px 0}.safe details:last-child{border-bottom:1px solid var(--line)}.safe summary,.sign summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500;color:var(--link)}.setup{padding-left:1.3em}.setup li{padding:6px 0 14px}.setup .form b{font-weight:600}.setup details{border:0!important}
+.qr{display:block;width:220px;height:220px;border-radius:12px}.key{font-size:1.15rem;font-weight:600;letter-spacing:.06em;overflow-wrap:anywhere}.codes{list-style:none;margin:16px 0;padding:18px 22px;background:var(--panel);border-radius:18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px;font-size:1.2rem;font-weight:600;letter-spacing:.04em;max-width:440px}
