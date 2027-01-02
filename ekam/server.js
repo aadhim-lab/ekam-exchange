@@ -2,7 +2,7 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const scrypt = promisify(crypto.scrypt);
-const Engine = require('./engine'), Feed = require('./feed'), Ai = require('./ai'), Features = require('./features'), Mail = require('./mail'), Twofa = require('./twofa'), { open } = require('./db');
+const Engine = require('./engine'), Feed = require('./feed'), Ai = require('./ai'), Features = require('./features'), Mail = require('./mail'), Twofa = require('./twofa'), Alerts = require('./alerts'), { open } = require('./db');
 
 const ACTIVITIES = { yoga: ['Yoga or stretching', 20], walk: ['Walk of 30 minutes', 15], breath: ['Breathing or meditation', 15], sleep: ['Seven hours of sleep', 10], water: ['Eight glasses of water', 5] };
 const DAY = 864e5, SESSION = 14 * DAY;
@@ -20,13 +20,13 @@ const PAGES = {
   '/security': ['Password and two-step sign-in | Ekam Exchange', 'Change your password and set up an authenticator app.'],
   '/tour': ['Take the tour | Ekam Exchange', 'A two-minute tour of your practice account on Ekam.'],
   '/help': ['Help | Ekam Exchange', 'Ask how Ekam works, or contact the support team.'],
-  '/terms': ['Beta terms | Ekam Exchange', 'Terms for the Ekam practice beta.'], '/privacy': ['Privacy | Ekam Exchange', 'What Ekam stores and how to delete it.'], ...Features.PAGES };
+  '/terms': ['Beta terms | Ekam Exchange', 'Terms for the Ekam practice beta.'], '/privacy': ['Privacy | Ekam Exchange', 'What Ekam stores and how to delete it.'], ...Features.PAGES, ...Alerts.PAGES };
 class Fail extends Error { constructor(code, msg, need) { super(msg); this.code = code; this.need = need; } }
 
 function build(cfg) {
   const db = open(cfg.dbPath);
-  let engine, features;
-  const feed = Feed.create({ db, key: cfg.key, everyMs: cfg.everyMs, sample: cfg.sample, backup: cfg.backup === undefined ? null : cfg.backup, extra: () => features ? features.listed() : [], onUpdate: syms => { for (const s of syms) try { engine.onPrice(s); } catch (e) { console.error('Order fill failed', s, e); } try { features.tick(); } catch (e) { console.error('Plans:', e); } } });
+  let engine, features, alerts;
+  const feed = Feed.create({ db, key: cfg.key, everyMs: cfg.everyMs, sample: cfg.sample, backup: cfg.backup === undefined ? null : cfg.backup, extra: () => features ? features.listed() : [], onUpdate: syms => { for (const s of syms) try { engine.onPrice(s); } catch (e) { console.error('Order fill failed', s, e); } try { features.tick(); } catch (e) { console.error('Plans:', e); } try { alerts.check(); } catch (e) { console.error('Price alerts:', e); } } });
   engine = Engine.create(db, { getRef: feed.ref, coins: { solo: s => s === Features.PEKAM, includes: s => s === Features.PEKAM || Feed.SYMS.includes(s) || features.listed().some(c => c.sym === s), closed: s => features.listed().some(c => c.sym === s && c.status === 'hidden') } });
   const { q, tx } = engine;
   const paused = () => q("SELECT v FROM settings WHERE k='paused'").get()?.v === '1';
@@ -39,6 +39,7 @@ function build(cfg) {
   };
   const twofa = Twofa.create({ db, q, tx, Fail, now: cfg.now });
   features = Features.create({ db, q, engine, feed, base: Feed.COINS, paused, limit, today, Fail, now: cfg.now, twoStep: twofa.isOn });
+  alerts = Alerts.create({ q, tx, engine, feed, limit, Fail, now: cfg.now });
   const ai = Ai.create({ db, q, cfg: cfg.ai, snap: () => feed.snap, fresh: feed.fresh, coins: Feed.SYMS, activities: ACTIVITIES, today, support: cfg.support, mail: !!cfg.mail?.user, limit, Fail });
   const origin = cfg.domain ? 'https://' + cfg.domain : '';
   const mail = Mail.create({ db, q, cfg: cfg.mail, origin, support: cfg.support, Fail, now: cfg.now, retry: cfg.mail?.retry });
@@ -67,7 +68,7 @@ function build(cfg) {
     const done = q('SELECT kind FROM activities WHERE user_id=? AND day=?').all(u.id, today()).map(r => r.kind);
     const days = new Set(q('SELECT DISTINCT day FROM activities WHERE user_id=? ORDER BY day DESC LIMIT 400').all(u.id).map(r => r.day));
     let streak = 0, t = Date.now(); if (!days.has(today(t))) t -= DAY; while (days.has(today(t))) { streak++; t -= DAY; }
-    return { email: u.email, confirmed: mail.isConfirmed(u.id), twofa: twofa.state(u.id), start: features.startOf(u.id), pekam: features.pekamFlow(u.id), owner: features.isOwner(u), balances: bals, orders, fills, ekam: { points, done, streak } };
+    return { email: u.email, confirmed: mail.isConfirmed(u.id), twofa: twofa.state(u.id), start: features.startOf(u.id), pekam: features.pekamFlow(u.id), owner: features.isOwner(u), alerts: alerts.unseen(u.id), balances: bals, orders, fills, ekam: { points, done, streak } };
   }
 
   const routes = {
@@ -148,8 +149,8 @@ function build(cfg) {
       await twofa.prove(user.id, body.code);
       tx(() => { features.leave(user); q('DELETE FROM waitlist WHERE email=?').run(user.email); q('DELETE FROM users WHERE id=?').run(user.id); });
       res.setHeader('Set-Cookie', cookie('', 0)); return { ok: true };
-    }, ...features.routes };
-  const NEEDS_USER = new Set(['POST /api/order', 'POST /api/cancel', 'POST /api/activity', 'POST /api/ai/wellness', 'POST /api/confirm-again', 'POST /api/delete-account', 'POST /api/password', 'POST /api/2fa/start', 'POST /api/2fa/on', 'POST /api/2fa/codes', 'POST /api/2fa/off', ...features.needsUser]);
+    }, ...features.routes, ...alerts.routes };
+  const NEEDS_USER = new Set(['POST /api/order', 'POST /api/cancel', 'POST /api/activity', 'POST /api/ai/wellness', 'POST /api/confirm-again', 'POST /api/delete-account', 'POST /api/password', 'POST /api/2fa/start', 'POST /api/2fa/on', 'POST /api/2fa/codes', 'POST /api/2fa/off', ...features.needsUser, ...alerts.needsUser]);
 
   const readBody = req => new Promise((ok, no) => {
     let n = 0; const parts = [];
@@ -162,7 +163,7 @@ function build(cfg) {
   const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
   const pub = path.join(__dirname, 'public'), files = new Map();
   (function walk(d) { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else files.set('/' + path.relative(pub, p).split(path.sep).join('/'), fs.readFileSync(p)); } })(pub);
-  const ver = sha(Buffer.concat(['/app.js', '/style.css', '/theme.js', '/coins.svg', '/market.js', '/content.json', '/features.js', '/security.js'].map(f => files.get(f)))).slice(0, 10);
+  const ver = sha(Buffer.concat(['/app.js', '/style.css', '/theme.js', '/coins.svg', '/market.js', '/content.json', '/features.js', '/security.js', '/alerts.js'].map(f => files.get(f)))).slice(0, 10);
   const shell = files.get('/index.html').toString().replaceAll('{{v}}', ver).replace('{{support}}', () => esc(cfg.support || '')).replace('{{mail}}', mail.on ? '1' : ''); files.delete('/index.html');
 
   const packed = new WeakMap(), pack = b => { let z = packed.get(b); if (!z) packed.set(b, z = zlib.gzipSync(b)); return z; }; // files and shared prices are compressed once, not for every visitor
@@ -212,7 +213,7 @@ function build(cfg) {
     }
   });
   server.requestTimeout = 20e3;
-  return { server, db, feed, engine, ai, features, mail, twofa, close() { mail.stop(); feed.stop(); features.stop(); ai.stop(); clearInterval(sweep); server.close(); server.closeAllConnections(); db.close(); } };
+  return { server, db, feed, engine, ai, features, alerts, mail, twofa, close() { mail.stop(); feed.stop(); features.stop(); ai.stop(); clearInterval(sweep); server.close(); server.closeAllConnections(); db.close(); } };
 }
 
 if (require.main === module) {

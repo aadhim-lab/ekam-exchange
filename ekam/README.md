@@ -28,6 +28,9 @@ All in `features.js`, with its own tables. Plans place orders only through `engi
 - `ekam hide-name NAME` removes a name from the leaderboard.
 - The amounts are at the top of `features.js` (`REWARDS`).
 
+## Price alerts
+`alerts.js`, page /alerts. A member picks a coin that trades here and a price. After each price update the server marks the alerts that were reached, and the website shows a message once, on any page. An alert never places an order, and no email is sent, to save the daily email allowance. Each member can have 20 waiting, and the newest 30 reached ones are kept.
+
 ## Account emails (off until a mailbox is added)
 `mail.js` sends four kinds of email: confirm your address, reset your password, password changed, and two-step sign-in changed. They go through the domain's own mailbox at Hostinger, so SPF, DKIM and DMARC match.
 
