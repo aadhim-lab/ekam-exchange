@@ -13,7 +13,20 @@ CoinGecko asks for attribution, which is in the footer. Check that your CoinGeck
 ## Run it
 Type `ekam` on the server to see the commands: status, finish, logs, restart, key, backup, stats, emails, pause, resume, reset-password, 2fa-off.
 
-A backup is saved daily inside the data volume and kept for 14 days. Copy backups off the server too.
+## Warnings
+The server checks itself every 5 minutes (`ekam watch`, in `guard.sh`): every address opens, the exchange answers, prices are fresh, the daily backup worked, and the disk is below 85%. It emails once when something breaks, again each day while it stays broken, and once when it works again. At most 12 warnings are sent in 24 hours.
+
+- Warnings need the mailbox from `ekam mail-setup`. They go to the support address. `ekam warn-email ADDRESS` changes that, `ekam warn-test` sends a test, and `ekam warnings` shows what is wrong now.
+- A server that is down cannot send email. So `.github/workflows/outside-check.yml` also opens the sites from GitHub about every 10 minutes. It opens an issue assigned to the owner, which GitHub emails, and closes it when everything works. Issues here are public. GitHub stops the schedule after 60 days without changes to the code, and the server warns when that happens.
+
+## Backups
+A backup is saved daily inside the data volume, opened and checked, and kept for 14 days.
+
+- `ekam restore` lists the backups and `ekam restore NAME` goes back to one. It checks the copy first, sets the present data aside for 14 days, and signs everyone out. It prints the command that undoes it.
+- `ekam offsite-setup` also sends each backup to a private bucket outside this server (Backblaze B2 or any other S3 storage). The copies are encrypted here with a public key. The recovery key is shown once and is not kept on the server. Use an application key that may only write, and set the bucket to delete files after 30 days or so.
+- To restore on a new server, run the installer, then `ekam offsite-restore 2027-01-31`. It asks for a key that may read the bucket, then the recovery key.
+- If the members' app codes are encrypted with a `twofa.key` file, that file is never in a backup. Keep it in a password manager, apart from the copies. Restoring asks for it when the server does not have the right one.
+- Backups hold members' data. Never put one in this repository.
 
 ## Two-step sign-in
 Optional for members, in `twofa.js`: any authenticator app, ten backup codes, and at most ten wrong codes an hour for one account. The owner needs it to approve coins.

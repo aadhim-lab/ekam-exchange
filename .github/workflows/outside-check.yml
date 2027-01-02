@@ -1,0 +1,37 @@
+name: Outside check
+# Opens the Ekam sites from outside the server, because the server cannot report that it is down itself.
+# A problem opens an issue assigned to the owner, and GitHub emails them. The issue closes itself when everything works again.
+on:
+  schedule: [{cron: '3-59/10 * * * *'}]
+  workflow_dispatch:
+permissions: {issues: write}
+concurrency: {group: outside-check}
+jobs:
+  check:
+    if: github.repository == 'aadhim-lab/ekam-exchange'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', OWNER: '${{ github.repository_owner }}'}
+    steps:
+      - name: Open the sites
+        run: |
+          look() { # three tries, a minute apart, so a short restart is not reported
+            local i r
+            for i in 1 2 3; do
+              if r=$(curl -fsS -L -m 20 "$1" 2>/dev/null) && { [ -z "$2" ] || grep -q "$2" <<<"$r"; }; then return 0; fi
+              [ "$i" = 3 ] || sleep "${WAIT:-60}"
+            done
+            return 1
+          }
+          bad=''
+          for s in ekamcoin.io www.ekamcoin.io explorer.ekamcoin.io; do look "https://$s/" '' || bad="$bad- https://$s does not open"$'\n'; done
+          if ! look https://exchange.ekamcoin.io/api/health '"ok":true'; then bad="$bad- https://exchange.ekamcoin.io does not open"$'\n'
+          elif ! look https://exchange.ekamcoin.io/api/health '"prices":true'; then bad="$bad- Live prices have stopped, so practice trading is paused"$'\n'; fi
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" --jq '[.[]|select(.title=="Ekam needs attention")][0].number // empty')
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            [ -n "$open" ] || gh api "repos/$GH_REPO/issues" -f title='Ekam needs attention' -f "assignees[]=$OWNER" -f body="Checked from outside the server:"$'\n\n'"$bad"$'\n'"On the server, type: ekam status. If the server does not answer, open the VPS in Hostinger. This issue closes itself when everything works again." --silent
+          elif [ -n "$open" ]; then
+            gh api "repos/$GH_REPO/issues/$open/comments" -f body='Everything works again.' --silent
+            gh api -X PATCH "repos/$GH_REPO/issues/$open" -f state=closed --silent
+          else echo 'Everything works.'; fi

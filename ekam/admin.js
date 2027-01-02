@@ -17,7 +17,7 @@ else if (cmd === 'reset-password' && arg) {
   const u = db.prepare('SELECT id,email FROM users WHERE email=?').get(arg.toLowerCase()); if (!u) { console.error('No member with that email.'); process.exit(1); }
   if (!require('./twofa').remove(db, u.id)) console.log('Two-step sign-in is not on for that member. Nothing changed.');
   else { db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); console.log(`Two-step sign-in is off for ${u.email}. They sign in with their password and can set it up again.`); require('./mail').tell(u.email, false).then(ok => console.log(ok ? 'They were told by email.' : 'No email was sent, so please tell them yourself.')); }
-} else if (cmd === 'backup') { const f = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), `backup-${new Date().toISOString().slice(0, 10)}.db`); require('node:fs').rmSync(f, { force: true }); db.prepare('VACUUM INTO ?').run(f); console.log('Saved', f); }
+} else if (cmd === 'backup') { const r = require('./backup').save(db, process.env.DATA_DIR || path.join(__dirname, 'data')); console.log(`Saved and checked ${r.file}: ${r.members} members, ${r.orders} orders.`); }
 else if (cmd === 'owner' && arg) { // this member may review submitted coins on the website
   const u = db.prepare('SELECT id FROM users WHERE email=?').get(arg.toLowerCase()); if (!u) { console.error('No member with that email. Create the account on the website first.'); process.exit(1); }
   db.prepare("INSERT INTO settings VALUES('owner',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").run(String(u.id)); console.log(arg.toLowerCase(), 'can now review coins at /review');

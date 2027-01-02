@@ -190,7 +190,10 @@ case "${1:-help}" in
   mail-test) [[ ${2:-} =~ ^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]] || { echo "Usage: ekam mail-test you@gmail.com"; exit 1; }
     docker compose exec -T app node admin.js mail-test "$2";;
   mail-status) mail_dns; docker compose exec -T app node admin.js mail-status;;
-  backup) docker compose exec -T app node admin.js backup; docker compose exec -T app find /data -name 'backup-*' -mtime +13 -delete;;
+  backup) docker compose exec -T app node admin.js backup
+    docker compose exec -T app find /data \( -name 'backup-*' -o -name 'before-restore-*' \) -mtime +13 -delete
+    . ./guard.sh; touch watch/backup.ok; [ -z "$(getenv OFFSITE_URL)" ] || offsite_send;;
+  restore|watch|warnings|warn-email|warn-test|offsite-setup|offsite-off|offsite-restore) . ./guard.sh; "${1//-/_}" "${2:-}";;
   2fa-off) [ -n "${2:-}" ] || { echo "Usage: ekam 2fa-off member@example.com"; exit 1; }
     echo "This turns off two-step sign-in for $2, so only the password protects the account."
     echo "First make sure it is really them: they must write from this address, and answer when you write back to it."
@@ -198,6 +201,7 @@ case "${1:-help}" in
     docker compose exec -T app node admin.js 2fa-off "$2" </dev/null;;
   stats|emails|pause|resume|reset-password|owner|hide-name|ai-status|ai-on|ai-off|ai-test) docker compose exec -T app node admin.js "$@";;
   *) echo "Usage: ekam status | finish | email ADDRESS | app | undo main | logs | restart | key | backup | stats | emails | pause | resume | reset-password EMAIL | 2fa-off EMAIL | owner EMAIL | hide-name NAME"
+     echo "Safe:  ekam warnings | warn-email ADDRESS | warn-test | restore [BACKUP] | offsite-setup | offsite-restore DATE | offsite-off"
      echo "AI:    ekam ai-free | ai-free-remove | ai-key | ai-test | ai-status | ai-limit DOLLARS | ai-off | ai-on | ai-key-remove"
      echo "Email: ekam mail-setup | mail-test ADDRESS | mail-status | mail-limit NUMBER | mail-off";;
 esac
