@@ -21,6 +21,7 @@ function open(path) {
   require('./features').schema(db);
   require('./mail').schema(db);
   require('./twofa').schema(db);
+  require('./alerts').schema(db);
   return db;
 }
 module.exports = { open };
