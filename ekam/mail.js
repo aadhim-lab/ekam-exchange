@@ -4,6 +4,8 @@
 const crypto = require('node:crypto'), nodemailer = require('nodemailer');
 const HOUR = 3600e3, DAY = 24 * HOUR, LIFE = { confirm: 2 * DAY, reset: HOUR };
 const RETRY = [60e3, 5 * 60e3, 15 * 60e3, HOUR]; // a new domain is slowed down by the provider for its first 30 days
+// One person's mailbox, whatever they add after a plus sign, and with Gmail's dots ignored.
+const mailbox = e => { let [n, d] = e.toLowerCase().split('@'); n = n.split('+')[0]; if (d === 'googlemail.com') d = 'gmail.com'; if (d === 'gmail.com') n = n.replaceAll('.', ''); return n + '@' + d; };
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
 const clean = e => `${e.responseCode || e.code || ''} ${e.response || e.message || e}`.replace(/[^\s<>"]+@[^\s<>"]+/g, '(address)').replace(/https?:\S+/g, '(link)').slice(0, 200).trim();
 
@@ -37,11 +39,11 @@ function create({ db, q, cfg = {}, origin, support, Fail, now = Date.now, retry 
   const on = !!(cfg.user && cfg.pass && origin), tx = on && (cfg.transport || transport(cfg)), queue = new Set(); let stopped = false;
   const count = () => q("SELECT COUNT(*) n FROM mails WHERE at>? AND state<>'failed'").get(now() - DAY).n;
   const recent = (who, ms) => q("SELECT COUNT(*) n FROM mails WHERE who=? AND at>? AND kind NOT IN('changed','twofa')").get(who, now() - ms).n;
-  // One address gets at most 3 emails an hour and 6 a day, so nobody can use us to flood a mailbox. The last third of the daily allowance is kept for password emails.
+  // One address gets at most 3 emails an hour and 6 a day, so nobody can use us to flood a mailbox. The last third of the daily allowance is kept for password emails, and the last tenth for safety notices.
   function refuse(to, kind) {
-    const who = sha(to), notice = kind === 'changed' || kind === 'twofa'; // safety notices need the password first, so strangers cannot trigger them or use up their place
+    const who = sha(mailbox(to)), notice = kind === 'changed' || kind === 'twofa'; // safety notices need the password first, so strangers cannot trigger them or use up their place
     if (!notice && (recent(who, HOUR) >= 3 || recent(who, DAY) >= 6)) return 'address';
-    const cap = cfg.perDay || 90; return count() >= (kind === 'confirm' ? Math.ceil(cap * 2 / 3) : cap) ? 'day' : '';
+    const cap = cfg.perDay || 90; return count() >= (kind === 'confirm' ? Math.ceil(cap * 2 / 3) : notice ? cap : Math.max(1, Math.floor(cap * .9))) ? 'day' : '';
   }
   async function attempt(job) {
     if (stopped) return;
@@ -55,7 +57,7 @@ function create({ db, q, cfg = {}, origin, support, Fail, now = Date.now, retry 
   }
   function send(to, kind, subject, lines, link) { // never throws and never waits, so a page is as fast with a known address as with an unknown one
     const no = refuse(to, kind); if (no) { if (no === 'day') console.error('Email not sent: daily limit reached.', kind); return no; }
-    const id = Number(q("INSERT INTO mails(who,kind,at,state) VALUES(?,?,?,'waiting')").run(sha(to), kind, now()).lastInsertRowid);
+    const id = Number(q("INSERT INTO mails(who,kind,at,state) VALUES(?,?,?,'waiting')").run(sha(mailbox(to)), kind, now()).lastInsertRowid);
     const job = { id, kind, tries: 0, until: now() + (LIFE[kind] || DAY), msg: message(cfg, support, to, subject, lines, link) }; queue.add(job); setImmediate(() => attempt(job)); return '';
   }
   const token = (id, kind) => { const t = crypto.randomBytes(32).toString('base64url'); q('INSERT INTO mail_tokens VALUES(?,?,?,?)').run(sha(t), id, kind, now() + LIFE[kind]); return t; };
@@ -94,4 +96,4 @@ async function run(db, cmd, arg) {
     else { await t.sendMail(message(c, process.env.SUPPORT_EMAIL, arg, 'Test email from Ekam Exchange', ['This is a test of the emails that Ekam Exchange sends to its members.', 'If it arrived in your inbox, sending works. In Gmail, open the three dots and choose Show original: SPF, DKIM and DMARC should all say PASS.'], ['Open Ekam Exchange', 'https://' + process.env.DOMAIN + '/'])); console.log('Sent. Check the inbox, then the spam folder.'); }
   } catch (e) { console.error(e.code === 'EAUTH' ? 'The mail server refused the address or password.' : 'The mail server did not accept it: ' + clean(e)); process.exit(1); } finally { t.close(); }
 }
-module.exports = { create, schema, fromEnv, transport, run, tell };
+module.exports = { create, schema, fromEnv, transport, run, tell, mailbox };
