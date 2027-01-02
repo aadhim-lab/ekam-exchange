@@ -17,6 +17,10 @@ services:
       AI_LOCAL_URL: ${AI_LOCAL_URL:-}
     volumes: [data:/data]
     networks: [default, model]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
   caddy:
     image: caddy:2-alpine

@@ -3,6 +3,7 @@
 // Plans place and cancel orders only through the engine, so its balance rules always apply. This file never uses the AI code.
 const crypto = require('node:crypto');
 const { OrderError, lockFor, cost, askOf, START_CASH, CASH } = require('./engine');
+const { mailbox: plainMailbox } = require('./mail');
 const USD = 1_000_000, DAY = 864e5;
 
 // Each reward is given once per account. Cash is practice cash; points are EKAM points with no cash value.
@@ -49,7 +50,7 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
   const bonus = u => get('SELECT COALESCE(SUM(cash),0) cash, COALESCE(SUM(points),0) points FROM credits WHERE user_id=?', u);
   const startOf = u => START_CASH + bonus(u).cash;
   const pekamFlow = u => get("SELECT COALESCE(SUM(CASE f.side WHEN 'buy' THEN -(f.price*f.qty/1000000)-f.fee ELSE f.price*f.qty/1000000-f.fee END),0) n FROM fills f JOIN orders o ON o.id=f.order_id WHERE f.coin='PEKAM' AND o.user_id=?", u).n;
-  const mailbox = e => { let [n, d] = e.toLowerCase().split('@'); n = n.split('+')[0]; if (d === 'googlemail.com') d = 'gmail.com'; if (d === 'gmail.com') n = n.replaceAll('.', ''); return crypto.createHash('sha256').update(n + '@' + d).digest('hex'); };
+  const mailbox = e => crypto.createHash('sha256').update(plainMailbox(e)).digest('hex');
   const longest = u => { let best = 0, n = 0, last = 0; for (const r of all('SELECT DISTINCT day FROM activities WHERE user_id=? ORDER BY day', u)) { const t = Date.parse(r.day); n = t - last === DAY ? n + 1 : 1; last = t; best = Math.max(best, n); } return best; };
   const traded = u => get('SELECT COUNT(DISTINCT f.coin) n FROM fills f JOIN orders o ON o.id=f.order_id WHERE o.user_id=?', u).n;
   const progress = {
@@ -224,6 +225,8 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
   const FIELDS = 'c.id,c.sym,c.name,c.cg,c.about,c.website,c.chain,c.contract,c.status,c.reason,c.created,(SELECT COUNT(*) FROM coin_votes v WHERE v.coin_id=c.id) votes';
   const coinsFor = user => ({ coins: all(`SELECT ${FIELDS} FROM coins c WHERE c.status='approved' ORDER BY votes DESC,c.id DESC LIMIT 200`).map(r => ({ ...view(r), reason: undefined, voted: !!user && !!get('SELECT 1 n FROM coin_votes WHERE coin_id=? AND user_id=?', r.id, user.id) })), mine: user ? all(`SELECT ${FIELDS} FROM coins c WHERE c.user_id=? ORDER BY c.id DESC LIMIT 20`, user.id).map(view) : [], owner: isOwner(user), chains: Object.entries(CHAINS).map(([id, [name, re]]) => ({ id, name, contract: !!re })) });
   const taken = sym => base.some(c => c[1] === sym) || !!get("SELECT 1 n FROM coins WHERE sym=? AND status IN('pending','approved','hidden')", sym);
+  // All members share CoinGecko's free monthly limit with the live prices, so coin checks get a small daily part of it.
+  const lookup = path => { try { limit('coin-checks', 30, DAY); } catch { throw new Fail(503, 'Ekam has checked as many new coins as it can today. Please try again tomorrow.'); } return feed.get(path); };
   async function submitCoin(user, b) {
     limit('coin' + user.id, 30, DAY);
     if (get("SELECT COUNT(*) n FROM coins WHERE user_id=? AND status='pending'", user.id).n >= 3) oops('You have three coins waiting for review. Wait for an answer first.');
@@ -235,7 +238,7 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
     if (b.cg) {
       cg = String(b.cg).trim().toLowerCase().replace(/^https:\/\/(www\.)?coingecko\.com\/([a-z-]+\/)?coins\//, '').replace(/[/?#].*$/, ''); if (!/^[a-z0-9][a-z0-9_.-]{0,80}$/.test(cg)) oops('Enter the CoinGecko page address or ID of the coin.');
       if (base.some(c => c[0] === cg)) oops('Ekam already lists this coin.');
-      let r; try { r = (await feed.get('/coins/markets?vs_currency=usd&ids=' + encodeURIComponent(cg))).find(x => x.id === cg); } catch { throw new Fail(503, 'CoinGecko could not be reached to check the coin. Try again in a few minutes.'); }
+      let r; try { r = (await lookup('/coins/markets?vs_currency=usd&ids=' + encodeURIComponent(cg))).find(x => x.id === cg); } catch (e) { if (e instanceof Fail) throw e; throw new Fail(503, 'CoinGecko could not be reached to check the coin. Try again in a few minutes.'); }
       if (!r || !(r.current_price > 0)) oops('CoinGecko has no live price for that coin. Check the address, or submit it as a coin without a market.');
       sym = clean(r.symbol, 20).toUpperCase(); name = clean(r.name, 40); if (!/^[A-Z]{2,10}$/.test(sym)) oops('Ekam cannot list this symbol yet. Symbols need 2 to 10 letters.');
       if (Math.round(r.current_price * 1e6) < MIN_PRICE) oops('Coins priced below $0.001 cannot be traded on Ekam yet.');
@@ -251,7 +254,7 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
       if (RESERVED.has(sym) || base.some(c => c[1] === sym || skeleton(c[2]) === k)) oops('That name or symbol belongs to a well-known coin. Choose another.');
       if (!Object.hasOwn(CHAINS, b.chain)) oops('Choose the blockchain.'); chain = b.chain; const re = CHAINS[chain][1]; contract = re ? String(b.contract || '').trim() : ''; if (re && !re.test(contract)) oops(`Enter a valid ${CHAINS[chain][0]} contract address.`);
       if (contract && get("SELECT 1 n FROM coins WHERE lower(contract)=lower(?) AND chain=? AND status IN('pending','approved','hidden')", contract, chain)) throw new Fail(409, 'That contract was already submitted.');
-      try { const hit = ((await feed.get('/search?query=' + encodeURIComponent(sym))).coins || []).find(c => c.market_cap_rank && c.market_cap_rank <= 1000 && (String(c.symbol).toUpperCase() === sym || skeleton(c.name) === k)); if (hit) oops(`That name or symbol belongs to ${clean(hit.name, 40)}, a coin on CoinGecko. Choose another, or submit that coin with its CoinGecko address.`); check('ok', 'The symbol is not used by a top-1,000 coin on CoinGecko.'); }
+      try { const hit = ((await lookup('/search?query=' + encodeURIComponent(sym))).coins || []).find(c => c.market_cap_rank && c.market_cap_rank <= 1000 && (String(c.symbol).toUpperCase() === sym || skeleton(c.name) === k)); if (hit) oops(`That name or symbol belongs to ${clean(hit.name, 40)}, a coin on CoinGecko. Choose another, or submit that coin with its CoinGecko address.`); check('ok', 'The symbol is not used by a top-1,000 coin on CoinGecko.'); }
       catch (e) { if (e instanceof Fail) throw e; check('look', 'CoinGecko could not be reached, so copying of another coin was not checked.'); }
       check('look', contract ? 'The contract address has the right format. Its owner and code were not checked.' : 'There is no contract to check.');
       if (!website) check('look', 'No website was given.'); check('ok', 'It has no market price, so it gets an information page and cannot be traded.');
@@ -274,11 +277,11 @@ function create({ db, q, engine, feed, base, paused, limit, today, Fail, now = D
 
   const routes = {
     'GET /api/rewards': ({ user }) => rewards(user),
-    'POST /api/rewards': ({ body, user, ip }) => { if (!Object.hasOwn(REWARDS, body.id)) oops('Choose a reward from the list.'); const [n, of] = progress[body.id](user.id); if (n < of) oops('You have not finished this one yet.'); if (body.id === 'welcome' && !get("SELECT 1 n FROM credits WHERE user_id=? AND kind='welcome'", user.id)) welcomeLimit(ip); return tx(() => grant(user, body.id)); },
+    'POST /api/rewards': ({ body, user, ip }) => { if (typeof body.id !== 'string' || !Object.hasOwn(REWARDS, body.id)) oops('Choose a reward from the list.'); const [n, of] = progress[body.id](user.id); if (n < of) oops('You have not finished this one yet.'); if (body.id === 'welcome' && !get("SELECT 1 n FROM credits WHERE user_id=? AND kind='welcome'", user.id)) welcomeLimit(ip); return tx(() => grant(user, body.id)); },
     'GET /api/plans': ({ user }) => plans(user),
     'POST /api/plans': ({ body, user }) => { limit('p' + user.id, 20, 60e3); const r = newPlan(user, body); grids(); return r; },
     'POST /api/plans/stop': ({ body, user }) => stopPlan(user, Number(body.id) || 0),
-    'GET /api/portfolio': ({ user }) => portfolio(user),
+    'GET /api/portfolio': ({ user }) => { limit('v' + user.id, 60, 60e3); return portfolio(user); }, // reads every trade of the member
     'GET /api/leaders': ({ user }) => leaders(user),
     'POST /api/profile': ({ body, user }) => { limit('n' + user.id, 10, 3600e3); return profile(user, body); },
     'GET /api/practice-ekam': ({ user }) => pekamMarket(user),

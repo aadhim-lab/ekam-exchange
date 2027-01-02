@@ -19,7 +19,11 @@ A backup is saved daily inside the data volume and kept for 14 days. Copy backup
 Optional for members, in `twofa.js`: any authenticator app, ten backup codes, and at most ten wrong codes an hour for one account. The owner needs it to approve coins.
 
 - A member who lost both the phone and the backup codes writes to support. Check that they write from the address on the account and answer when you write back, then run `ekam 2fa-off EMAIL`. Their password still protects the account. If you are locked out yourself, run it for your own address.
-- Before real money: make it required for sign-in and withdrawals, and encrypt the stored app keys, which backups also contain.
+- The app keys are encrypted in the database and its backups. The key that opens them is `twofa.key`, beside the database in the data volume. It is made by itself at the first start, and is not part of a backup.
+- **Keep one copy of `twofa.key` in a password manager, never next to the backups.** To restore a backup on a new server, put the file back first. Show it with `cd /opt/ekam && docker compose exec app cat /data/twofa.key`.
+- If the file is missing, app codes stop working, backup codes still work, and the log says so. If it is lost for good, run `ekam 2fa-off EMAIL` for each member who used two-step sign-in, then `ekam restart` to make a new one.
+- Going back to a version from before this change needs the backup from before the update, because older versions cannot read encrypted app keys.
+- Before real money: make it required for sign-in and withdrawals.
 
 ## Rewards, plans, profit and member coins
 All in `features.js`, with its own tables. Plans place orders only through `engine.js`.

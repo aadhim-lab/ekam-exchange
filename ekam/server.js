@@ -37,7 +37,7 @@ function build(cfg) {
     if (!h || h.until < now) { hits.set(key, { n: 1, until: now + ms }); return; }
     if (++h.n > max) throw new Fail(429, 'Too many attempts. Wait a few minutes and try again.');
   };
-  const twofa = Twofa.create({ db, q, tx, Fail, now: cfg.now });
+  const twofa = Twofa.create({ db, q, tx, Fail, now: cfg.now, keyFile: cfg.dbPath === ':memory:' ? null : path.join(path.dirname(cfg.dbPath), 'twofa.key') });
   features = Features.create({ db, q, engine, feed, base: Feed.COINS, paused, limit, today, Fail, now: cfg.now, twoStep: twofa.isOn });
   const ai = Ai.create({ db, q, cfg: cfg.ai, snap: () => feed.snap, fresh: feed.fresh, coins: Feed.SYMS, activities: ACTIVITIES, today, support: cfg.support, mail: !!cfg.mail?.user, limit, Fail });
   const origin = cfg.domain ? 'https://' + cfg.domain : '';
@@ -48,9 +48,17 @@ function build(cfg) {
   const check = async (p, h) => { const [s, k] = h.split(':'); return crypto.timingSafeEqual(await scrypt(p, Buffer.from(s, 'hex'), 64), Buffer.from(k, 'hex')); };
   const DUMMY = '00'.repeat(16) + ':' + '00'.repeat(64);
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
-  const goodPass = v => { const p = String(v || ''); if (p.length < 10 || p.length > 200) throw new Fail(400, 'Use a password of at least 10 characters.'); return p; };
+  const COMMON = /^(pass(word|code)|qwerty(uiop)?|asdfghjkl|zxcvbnm|letmein|welcome|iloveyou|admin(istrator)?|bitcoin|crypto|ekam(coin|exchange)?|india|abcdef(gh|ghij)?|abc|changeme|secret|login)*$/;
+  const goodPass = (v, mailAddress = '') => {
+    const p = String(v || ''); if (p.length < 10 || p.length > 200) throw new Fail(400, 'Use a password of at least 10 characters.');
+    const low = p.toLowerCase(), core = low.replace(/[^a-z]/g, ''), name = mailAddress.split('@')[0].replace(/[^a-z]/g, ''), rest = low.replace(/[a-z]/g, '');
+    // Guessers try these first: well-known words or the member's own address with a few numbers added, digit runs, and one or two repeated characters.
+    if (new Set(low).size < 4 || low === mailAddress || '01234567890123456789'.includes(low) || '98765432109876543210'.includes(low) || rest.length < 6 && (COMMON.test(core) || name.length > 3 && core === name)) throw new Fail(400, 'That password is too easy to guess. Try three or four unrelated words.');
+    return p;
+  };
+  const changed = () => new Fail(409, 'Your password was just changed. Sign in again.'); // for example by a reset while this request was waiting
   // Security changes ask for the password again, and for a code when two-step sign-in is on. An open session alone is not enough.
-  const again = async (user, body) => { limit('d' + user.id, 8, 900e3); if (!await check(String(body.password || '').slice(0, 200), user.pass)) throw new Fail(403, 'Password is wrong.'); await twofa.prove(user.id, body.code); hits.delete('d' + user.id); };
+  const again = async (user, body) => { limit('d' + user.id, 8, 900e3); if (!await check(String(body.password || '').slice(0, 200), user.pass)) throw new Fail(403, 'Password is wrong.'); await twofa.prove(user.id, body.code); if (q('SELECT pass FROM users WHERE id=?').get(user.id)?.pass !== user.pass) throw changed(); hits.delete('d' + user.id); };
   const othersOut = (user, req) => q('DELETE FROM sessions WHERE user_id=? AND token<>?').run(user.id, sha(tokenOf(req)));
   const cookieName = cfg.secure ? '__Host-ekam' : 'ekam';
   const cookie = (v, age) => `${cookieName}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${cfg.secure ? '; Secure' : ''}`;
@@ -84,7 +92,7 @@ function build(cfg) {
     'POST /api/waitlist': ({ body, ip }) => { limit('w' + ip, 60, 3600e3); q('INSERT INTO waitlist VALUES(?,?) ON CONFLICT DO NOTHING').run(email(body.email), Date.now()); return { ok: true }; },
     'POST /api/signup': async ({ body, ip, res }) => {
       limit('s' + ip, 300, 3600e3);
-      const e = email(body.email), p = goodPass(body.password);
+      const e = email(body.email), p = goodPass(body.password, e);
       if (body.adult !== true || body.terms !== true) throw new Fail(400, 'Confirm that you are 18 or older and accept the beta terms.');
       const h = await hash(p);
       const id = tx(() => {
@@ -98,9 +106,10 @@ function build(cfg) {
     },
     'POST /api/signin': async ({ body, ip, res }) => {
       const e = email(body.email); limit('i' + ip, 150, 900e3); limit('e' + ip + e, 8, 900e3);
+      const all = 'account ' + e; limit(all, 100, 3600e3); // wrong passwords from every address together, so changing address does not give endless guesses. Unknown emails count the same way
       const u = q('SELECT * FROM users WHERE email=?').get(e), ok = await check(String(body.password || '').slice(0, 200), u ? u.pass : DUMMY);
       if (!u || !ok) throw new Fail(401, 'Email or password is wrong.');
-      hits.delete('e' + ip + e); await twofa.prove(u.id, body.code); // the password was right, so only wrong codes count from here, for the account and not the address
+      hits.delete('e' + ip + e); const h = hits.get(all); if (h) h.n--; await twofa.prove(u.id, body.code); // the password was right, so only wrong codes count from here, for the account and not the address
       if (q('SELECT pass FROM users WHERE id=?').get(u.id)?.pass !== u.pass) throw new Fail(401, 'Email or password is wrong.'); // changed while we were checking
       login(res, u.id); return { ok: true };
     },
@@ -122,8 +131,8 @@ function build(cfg) {
       const no = mail.confirm(user); if (no) throw new Fail(no === 'address' ? 429 : 503, no === 'address' ? 'We already sent this a few times. Check your spam folder, or try again tomorrow.' : 'We cannot send this right now. Please try again tomorrow.'); return { ok: true };
     },
     'POST /api/password': async ({ body, user, req }) => {
-      const p = goodPass(body.next); await again(user, body); const h = await hash(p);
-      tx(() => { q('UPDATE users SET pass=? WHERE id=?').run(h, user.id); othersOut(user, req); mail.clear(user.id, 'reset'); });
+      const p = goodPass(body.next, user.email); await again(user, body); const h = await hash(p);
+      tx(() => { if (!q('UPDATE users SET pass=? WHERE id=? AND pass=?').run(h, user.id, user.pass).changes) throw changed(); othersOut(user, req); mail.clear(user.id, 'reset'); });
       mail.changed(user, true); return { ok: true };
     },
     'POST /api/2fa/start': async ({ body, user }) => { await again(user, body); return twofa.start(user); },
@@ -138,7 +147,7 @@ function build(cfg) {
     },
     'POST /api/cancel': ({ body, user }) => { if (features.inPlan(user.id, Number(body.id) || 0)) throw new Fail(409, 'This order belongs to an automatic plan. Stop the plan on the Auto page to cancel it.'); engine.cancel(user.id, Number(body.id) || 0); return { ok: true }; },
     'POST /api/activity': ({ body, user }) => {
-      const a = Object.hasOwn(ACTIVITIES, body.kind) && ACTIVITIES[body.kind]; if (!a) throw new Fail(400, 'Choose an activity from the list.');
+      const a = typeof body.kind === 'string' && Object.hasOwn(ACTIVITIES, body.kind) && ACTIVITIES[body.kind]; if (!a) throw new Fail(400, 'Choose an activity from the list.');
       if (!q('INSERT INTO activities VALUES(?,?,?,?) ON CONFLICT DO NOTHING').run(user.id, today(), body.kind, a[1]).changes) throw new Fail(409, 'You already logged that today.');
       return { points: a[1] };
     },
@@ -177,14 +186,15 @@ function build(cfg) {
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     if (cfg.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     try {
-      const url = new URL(req.url, 'http://x'), p = url.pathname, method = req.method === 'HEAD' ? 'GET' : req.method;
+      const url = URL.parse(req.url.startsWith('/') ? 'http://x' + req.url : req.url); if (!url) throw new Fail(400, 'That address could not be read.');
+      const p = url.pathname, method = req.method === 'HEAD' ? 'GET' : req.method;
       if (p.startsWith('/api/')) {
         const name = method + ' ' + p, h = Object.hasOwn(routes, name) && routes[name]; if (!h) throw new Fail(404, 'Not found.');
         let body = {};
         if (method === 'POST') {
           // Browsers cannot send JSON cross-site without permission, so this and the Origin check stop forged requests.
           if (!/^application\/json/.test(req.headers['content-type'] || '')) throw new Fail(415, 'Send JSON.');
-          const o = req.headers.origin; if (o && new URL(o).host !== req.headers.host) throw new Fail(403, 'Request blocked.');
+          const o = req.headers.origin; if (o && URL.parse(o)?.host !== req.headers.host) throw new Fail(403, 'Request blocked.');
           body = await readBody(req);
         }
         const user = userOf(req); if (NEEDS_USER.has(name) && !user) throw new Fail(401, 'Sign in first.');
@@ -203,7 +213,7 @@ function build(cfg) {
       const n = coin && (Feed.COINS.find(c => c[1] === coin)?.[2] || features.listed().find(c => c.sym === coin)?.name);
       if (coin === Features.PEKAM) meta = PAGES['/practice-ekam'];
       if (n) { meta = [`${n} (${coin}) price and practice trading | Ekam Exchange`, `Live ${n} price, seven-day chart and practice trading.`]; }
-      const html = shell.replace('{{title}}', esc(meta ? meta[0] : 'Page not found | Ekam Exchange')).replaceAll('{{desc}}', esc(meta ? meta[1] : '')).replace('{{canon}}', origin && meta ? `<link rel="canonical" href="${origin}${p}">` : '');
+      const html = shell.replace('{{title}}', () => esc(meta ? meta[0] : 'Page not found | Ekam Exchange')).replaceAll('{{desc}}', () => esc(meta ? meta[1] : '')).replace('{{canon}}', origin && meta ? `<link rel="canonical" href="${origin}${p}">` : '');
       send(req, res, meta ? 200 : 404, 'text/html', html, 'no-cache');
     } catch (e) {
       const code = e instanceof Fail ? e.code : e instanceof Engine.OrderError ? 400 : 500;
