@@ -57,6 +57,7 @@ fi
 install -m 755 $DIR/ekam.sh /usr/local/bin/ekam
 /usr/local/bin/ekam starter
 echo '17 21 * * * root /usr/local/bin/ekam backup >/dev/null' > /etc/cron.d/ekam-backup
+echo '*/5 * * * * root /usr/local/bin/ekam watch >/dev/null 2>&1' > /etc/cron.d/ekam-watch
 cd $DIR
 echo "3 of 4: Building Ekam (1 to 3 minutes)"
 docker compose build -q app >/dev/null; docker compose up -d --wait app
